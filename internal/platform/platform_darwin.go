@@ -107,6 +107,10 @@ func SetAutostart(on bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
+	// 日志重定向目标 data/ 必须先于 plist 加载存在，否则 launchd 打开重定向文件失败（新装场景）。
+	if err := os.MkdirAll(filepath.Join(workDirFor(exe), "data"), 0o755); err != nil {
+		return err
+	}
 	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
 		return err
 	}
