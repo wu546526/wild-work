@@ -101,8 +101,6 @@ func TestJWTName(t *testing.T) {
 		t.Fatalf("非 JWT 应返回空, got %q", got)
 	}
 }
-<<<<<<< HEAD
-=======
 
 // TestRescueFromClientSession_RejectsExpiredToken 客户端令牌已过期时不采纳。
 func TestRescueFromClientSession_RejectsExpiredToken(t *testing.T) {
@@ -117,4 +115,3 @@ func TestRescueFromClientSession_RejectsExpiredToken(t *testing.T) {
 		t.Fatal("拒绝采纳时不得改动账号令牌")
 	}
 }
->>>>>>> origin/master
