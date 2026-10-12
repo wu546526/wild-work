@@ -68,6 +68,9 @@ function mkNode(id) {
     clientHeight: 50,
     onmouseenter: null,
     onmouseleave: null,
+    // querySelector 供 renderModelTable 取 tbody；返回独立 stub（其 innerHTML
+    // 会被断言读取，故必须与父节点区分开）。
+    querySelector: (sel) => (nodes[id + sel] ||= mkNode(id + sel)),
   };
 }
 const document = {
@@ -86,7 +89,8 @@ const patched =
   + "\n; lastFees = " + JSON.stringify({ channels: [
     { channel: "qodercn", models: [
       { model: "qwen3.8-flash", priced: true, rate: 0.3, free: false, has_context: true, context_window: 180000, supports_images: false, supports_reasoning: false },
-      { model: "glm-5.3", priced: true, rate: 0.5, free: false, has_context: true, context_window: 200000, supports_images: true, supports_reasoning: true },
+      { model: "glm-5.3", priced: true, rate: 0.5, free: false, has_context: true, context_window: 200000, supports_images: true, supports_reasoning: true,
+        reasoning_efforts: ["low", "high", "max"], default_reasoning_effort: "high" },
     ] },
     { channel: "workbuddy", models: [
       { model: "deepseek-v4", priced: false, rate: 0, free: false, has_context: false },
@@ -96,7 +100,7 @@ const patched =
     { channel: "loomy", models: Array.from({ length: 12 }, (_, i) =>
       ({ model: `qwen-bulk-${i}`, priced: true, rate: 0.1, free: false, has_context: false })) },
   ] }) + ";"
-  + "\n; globalThis.__T = { renderAccounts, renderSummary, loadStats, renderStats, renderPlatformTable, renderRotation, renderExpiry, renderModels, renderLogs, renderAbnormal, renderAppLog, handleToasts, renderModelSearch, collectAllModels };";
+  + "\n; globalThis.__T = { renderAccounts, renderSummary, loadStats, renderStats, renderPlatformTable, renderRotation, renderExpiry, renderModels, renderLogs, renderAbnormal, renderAppLog, handleToasts, renderModelSearch, collectAllModels, cacheCell, renderUsageCacheCard, renderModelTable, renderUsage, renderFees };";
 
 new Function("document", "window", "localStorage", "fetch", "location", "navigator", patched)(
   document,
@@ -143,6 +147,8 @@ let msHtml = document.getElementById("modelSearchList").innerHTML;
 check("搜索 glm 命中 1 条", (msHtml.match(/class="ms-row"/g) || []).length === 1, msHtml.slice(0, 120));
 check("命中项 data-mid 为完整 ID", msHtml.includes('data-mid="qodercn/glm-5.3"'));
 check("命中项显示渠道徽章与费率", msHtml.includes("QoderCN") && msHtml.includes("x0.50"));
+check("命中项显示思考档位（issue #96）", msHtml.includes('class="ms-eff"') && msHtml.includes("low·high·max"), msHtml.slice(0, 300));
+check("档位 title 含默认档", msHtml.includes("默认 high"));
 check("底部提示共 N 个匹配", /共 1 个匹配/.test(document.getElementById("modelSearchFoot").textContent));
 T.renderModelSearch("");
 msHtml = document.getElementById("modelSearchList").innerHTML;
@@ -157,6 +163,24 @@ T.renderModelSearch("qwen");
 msHtml = document.getElementById("modelSearchList").innerHTML;
 check("超上限时只渲染 12 条", (msHtml.match(/class="ms-row"/g) || []).length === 12, `实际 ${(msHtml.match(/class="ms-row"/g) || []).length}`);
 check("超上限时底部提示未显示数量", /还有 1 个未显示/.test(document.getElementById("modelSearchFoot").textContent), document.getElementById("modelSearchFoot").textContent);
+
+// ---- 场景 2.7：费率表思考档位标记（issue #96，与 /v1/models + /api/fees 同源） ----
+T.renderFees({ channels: [
+  { channel: "qodercn", models: [
+    { model: "glm-5.3", priced: true, rate: 0.5, free: false, has_context: true, context_window: 200000,
+      supports_reasoning: true, reasoning_efforts: ["low", "high", "max"], default_reasoning_effort: "high" },
+    { model: "qwen3.8-flash", priced: true, rate: 0.3, free: false, has_context: true, context_window: 180000, supports_reasoning: false },
+  ] },
+] });
+const feesHtml = document.getElementById("feesBox").innerHTML;
+check("费率表档位小字标出现（[low·high·max]）", feesHtml.includes("effort-tag") && feesHtml.includes("[low·high·max]"), feesHtml.slice(0, 200));
+check("档位 title 含默认档与调档提示", feesHtml.includes("默认 high") && feesHtml.includes("reasoning_effort"));
+check("无档位声明的模型不显示档位标", (feesHtml.match(/effort-tag/g) || []).length === 1);
+
+// ---- 场景 2.75：模型查找面板无档位声明时不显示档位 ----
+T.renderModelSearch("deepseek");
+msHtml = document.getElementById("modelSearchList").innerHTML;
+check("未声明档位的模型行无 ms-eff", !msHtml.includes("ms-eff"), msHtml.slice(0, 200));
 
 // ---- 场景 3：运行统计（/api/stats 载荷 → 各区块渲染） ----
 // 载荷形状 = internal/stats 引擎 Snapshot 的 JSON（与 sidecar /capi/stats 对齐）
@@ -268,6 +292,41 @@ const css = readFileSync(new URL("../cmd/wild-work/web/style.css", import.meta.u
 check("style.css 含运行统计样式段（#mtabStats .st-sum 等）", /#mtabStats \.st-sum/.test(css) && /#mtabStats \.st-plat-row/.test(css));
 check("更新角标失败警示样式存在（#stUpdated.st-stale）", /#stUpdated\.st-stale/.test(css));
 
+// ---- 场景 3.5：缓存利用率的**三态降级**（本列的核心就是不能把「不知道」显示成 0%） ----
+// 语义务必与 internal/server/cacheusage.go + internal/ledger 的 CR/CRC 保持一致：
+//   cr_cov > 0 → 百分比（允许 0%，那是真未命中）
+//   cr_cov = 0 → 「—」（上游不提供该维度：glm / raccoon）
+{
+  const T2 = globalThis.__T;
+  // ① 有上报样本：命中 97 / 分母 103 → 94.17%
+  const withHit = T2.cacheCell({ cr: 97, cr_cov: 103, cr_reqs: 2 });
+  check("有上报样本时显示百分比（97/103 → 94.2%）", /94\.2%/.test(withHit), withHit);
+  check("百分比带样本量 title", /2 次上报请求/.test(withHit), withHit);
+  // ② 上报了但命中为 0：显示 0.00%，**不是** 「—」（这两者必须区分）
+  const zeroHit = T2.cacheCell({ cr: 0, cr_cov: 500, cr_reqs: 3 });
+  check("上报但未命中显示 0%（不显示「—」）", /0\.00%/.test(zeroHit) && !/—/.test(zeroHit), zeroHit);
+  // ③ 未上报（glm / raccoon）：显示「—」，且**绝不能**出现百分比
+  const noReport = T2.cacheCell({ cr: 0, cr_cov: 0, cr_reqs: 0 });
+  check("未上报时显示「—」而非 0%", noReport.includes("—") && !/%/.test(noReport), noReport);
+  const missing = T2.cacheCell({});
+  check("字段整体缺失（老流水）也显示「—」", missing.includes("—") && !/%/.test(missing), missing);
+  // ④ 汇总卡同款三态
+  T2.renderUsageCacheCard({ cr: 50, cr_cov: 200, cr_reqs: 4 });
+  check("汇总卡有样本时显示 25.0%", document.getElementById("ucCache").textContent === "25.0%", document.getElementById("ucCache").textContent);
+  T2.renderUsageCacheCard({});
+  check("汇总卡无样本时显示「—」", document.getElementById("ucCache").textContent === "—", document.getElementById("ucCache").textContent);
+  // ⑤ 模型表真渲染一列（列数从 5 → 6，占位行 colspan 同步）
+  T2.renderModelTable([
+    { model: "glm-5.3", channel: "workbuddy", requests: 2, pt: 200, ct: 100, cr: 150, cr_cov: 200, cr_reqs: 2 },
+    { model: "chatglm", channel: "glm", requests: 1, pt: 50, ct: 10 },
+  ], 1);
+  const rowsHtml = document.getElementById("tblModelstbody").innerHTML;
+  check("模型表渲染缓存列（命中行 75.0%）", /75\.0%/.test(rowsHtml), rowsHtml.slice(0, 200));
+  check("模型表对不上报渠道显示「—」", rowsHtml.includes("—"));
+  T2.renderModelTable([], 1);
+  check("模型表空态占位行跨 6 列", document.getElementById("tblModelstbody").innerHTML.includes('colspan="6"'));
+}
+
 // ---- 输出 ----
 let failed = 0;
 for (const [name, pass, extra] of results) {
@@ -306,5 +365,79 @@ for (const [label, re] of uniq) {
   if (!pass) failed++;
 }
 
+// ---- 渠道接线完整性（cline）----
+// 面板新增一个渠道最容易漏的是「按钮 ↔ 弹层 ↔ 提交函数」这条链：
+// 漏了不报错，只表现为「渠道能选到但没入口」或「弹层弹出来但点没反应」——
+// 与 R34/R41 同族的「声明了却没接线」，故在此静态锁住。
+{
+  const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../cmd/wild-work/web/style.css", import.meta.url), "utf8");
+  const need = [
+    ["index.html 有 Cline 添加按钮", html.includes('id="btnAddCline"')],
+    ["index.html 有 API Key 粘贴弹层", html.includes('id="clineOverlay"')],
+    ["弹层含 Key 输入框", html.includes('id="clineKeyInput"')],
+    ["弹层写明申请办法（app.cline.bot）", html.includes("app.cline.bot")],
+    ["弹层警告「必须多个独立账号」", /多个独立账号|多个不同.*账号/.test(html)],
+    ["app.js 接线了 btnAddCline", raw.includes('$("btnAddCline").onclick')],
+    ["app.js 接线了提交/取消按钮", raw.includes('$("btnClineSubmit").onclick') && raw.includes('$("btnClineCancel").onclick')],
+    ["app.js 调 /api/login/cline_key", raw.includes("/api/login/cline_key")],
+    ["cline 在渠道名/样式表里登记", /cline: "Cline"/.test(raw) && /cline: "cline"/.test(raw)],
+    ["cline 归入无签到渠道", /NO_EXPLICIT_CHECKIN[^)]*"cline"/.test(raw)],
+    ["cline 无余额概念→积分显示不适用", /NO_CREDITS[^)]*"cline"/.test(raw)],
+    ["cline 可配上游代理", /PROXY_CHANNELS[^)]*"cline"/.test(raw)],
+    ["style.css 有 cline 渠道色", css.includes(".badge.cline") && css.includes(".btn.primary.alt.cline")],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+
+// ---- 积分明细浮窗点击式 + 手机竖屏响应式 ----
+// 与 R34/R41 同族：这两处都是「改了交互/样式但没接线/被后写规则覆盖」就静默失效，
+// 且宽度断点一旦被人调大就会重新弄坏桌面端（本次就是靠像素级 diff 才发现过一次），故在此锁死。
+{
+  const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../cmd/wild-work/web/style.css", import.meta.url), "utf8");
+  const need = [
+    // 积分明细：点击式。hover 版在「浮窗开着时后台 loadState() 重建卡片 DOM」会让
+    // mouseleave 不再派发，浮窗永久残留（用户反馈的「经常不能自动关闭」），触屏更是关不掉。
+    ["明细标签已改为点击触发（不再用 onmouseenter）", raw.includes('onclick="showCreditDetail(event,')],
+    ["明细标签不再残留 hover 处理器", !raw.includes("onmouseenter=")],
+    ["hover 关闭函数与定时器已删除（防回退；注释提及不算）", !/\bdetailTimer\b/.test(raw.replace(/^\/\/.*$/gm, "")) && !raw.includes("hideCreditDetail")],
+    ["浮窗渲染右上角关闭按钮", raw.includes('data-close-credit-tip="1"')],
+    ["存在统一关闭入口 closeCreditDetail", /function closeCreditDetail\(/.test(raw)],
+    ["存在序号竞态守卫 detailOpenSeq（连点两账号只让最后一次上屏）", /let detailOpenSeq = 0;/.test(raw) && raw.includes("seq !== detailOpenSeq")],
+    ["外部关闭路径已绑定一次", raw.includes("bindCreditDetailDismiss()")],
+    ["关闭判定用 composedPath（syncCreditsFromDetail 会在派发途中重写积分格，e.target 会变 detached）",
+      /bindCreditDetailDismiss[\s\S]{0,900}composedPath/.test(raw) && !/closest\("\.acct-credits"\)/.test(raw)],
+    ["切主 tab 仍会收起浮窗", /切换主 tab 强制收起积分明细浮窗[\s\S]{0,80}closeCreditDetail\(\)/.test(raw)],
+    [".credit-tip 不再重复定义（原两块，后者静默覆盖前者）", (css.match(/^\.credit-tip \{/gm) || []).length === 1],
+    ["浮窗宽度自适应视口（手机不再溢出）", /width: min\(420px, calc\(100vw - 24px\)\)/.test(css)],
+    // 响应式：断点是按实测溢出阈值卡位的，调宽会破坏桌面端逐像素一致性，调窄则手机仍溢出。
+    ["渠道按钮基础为 6 列（PC 默认宽度 6+5 两行，消除第三行孤行）", css.includes("repeat(6, auto)")],
+    ["渠道按钮摆位全归 CSS（index.html 不再内联 grid-column，否则窄屏无法重排）", !/btnAdd\w+" style="grid-column/.test(html)],
+    ["渠道按钮 DOM 顺序 = 列配对（同列上下 = 同渠道国内/国际版；Cline 占第一行末位）",
+      /btnAddWB\b[\s\S]*?btnAddQoderCN\b[\s\S]*?btnAddTrae\b[\s\S]*?btnAddMonkeyCode\b[\s\S]*?btnAddLoomy\b[\s\S]*?btnAddCline\b[\s\S]*?btnAddWBAI\b[\s\S]*?btnAddQoderCOM\b[\s\S]*?btnAddQwen\b[\s\S]*?btnAddRaccoon\b[\s\S]*?btnAddGLM\b/.test(html)],
+    ["窄屏渠道按钮自适应列（auto-fit，118px 可在 320px 竖屏排出两列）", css.includes("repeat(auto-fit, minmax(118px, 1fr))")],
+    ["按钮紧凑档字号（12px，PC 一行放下 6 个）", /\.panel-actions-wrap \.btn \{ font-size: 12px;/.test(css)],
+    // Cline 实测元数据链路：Go 侧（measuredCaps 表 / ContextFromAPI=false / solar 不支持图像）
+    // 由 internal/cline 的单测锁住（TestFetchModelsAppliesMeasuredCaps），此处只管前端文案。
+    ["添加窗口含实测参数表且标注仅供参考",
+      /免费模型参数（本工具实测验证值，仅供参考）/.test(html) && /仅作参考/.test(html)],
+    ["添加窗口说明 muse 需配渠道代理（地区限制）", /地区限制/.test(html) && /渠道上游代理/.test(html)],
+    ["顶栏 1fr 下界解除（minmax(0,1fr)）", /\.top-info \{[^}]*grid-template-columns: minmax\(0, 1fr\)/.test(css)],
+    ["账号卡片允许收缩（minmax(0,1fr)）", /\.acct-grid \{ grid-template-columns: minmax\(0, 1fr\); \}/.test(css)],
+    ["费率表窄屏隐藏第 3/4 列（4 列布局手机必溢出）", /\.fees table th:nth-child\(n\+3\)[\s\S]*?display: none/.test(css)],
+    ["运行统计宽表给横向滚动容器", /#mtabStats \.st-plat,\s*\n\s*#mtabStats \.st-ex-scroll,\s*\n\s*#mtabStats \.st-ab-scroll,\s*\n\s*#mtabStats \.st-scroll \{ max-width: 100%; overflow-x: auto; \}/.test(css)],
+    ["触控目标仅在粗指针设备放大（桌面鼠标不吃）", /@media \(hover: none\) and \(pointer: coarse\)/.test(css)],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+
 console.log(failed === 0 ? "\n全部通过" : `\n${failed} 项失败`);
 process.exit(failed === 0 ? 0 : 1);
+

@@ -164,12 +164,16 @@ function renderModelSearch(q) {
   } else {
     box.innerHTML = shown.map(({ ch, m, short, full }) => {
       const caps = [m.supports_images ? "👁" : "", m.supports_reasoning ? "🧠" : ""].join("");
-      const ctx = (m.has_context && m.context_window) ? `(${fmtTokens(m.context_window)})` : "";
+      // 档位小字（issue #96）：上游声明才显示
+      const eff = (m.reasoning_efforts && m.reasoning_efforts.length)
+        ? `<span class="ms-eff" title="思考档位：${esc(m.reasoning_efforts.join("·"))}${m.default_reasoning_effort ? `（默认 ${m.default_reasoning_effort}）` : ""}">${esc(m.reasoning_efforts.join("·"))}</span>` : "";
+      const ctx = (m.has_context && m.context_window)
+        ? `<span title="上下文窗口：${esc(fmtTokens(m.context_window))} tokens（${m.hand_measured ? "本工具实测，仅供参考" : "上游接口返回"}）">(${esc(fmtTokens(m.context_window))}${m.hand_measured ? "*" : ""})</span>` : "";
       const rate = m.free ? "Free" : (m.priced ? `x${m.rate.toFixed(2)}` : "unknown");
       return `<div class="ms-row" data-mid="${esc(full)}" role="button" tabindex="0" title="点击复制完整模型 ID：${esc(full)}">`
         + `<span class="badge ${chClass(ch)}">${esc(chLabel(ch))}</span>`
         + `<span class="ms-name">${esc(short)}</span>`
-        + `<span class="ms-tags">${ctx}${caps}</span>`
+        + `<span class="ms-tags">${ctx}${caps}${eff}</span>`
         + `<span class="ms-rate">${esc(rate)}</span>`
         + `</div>`;
     }).join("");
@@ -184,32 +188,70 @@ function renderModelSearch(q) {
         : `共 ${hit.length} 个匹配`));
 }
 
-// ---------- 积分明细 tooltip ----------
+// ---------- 积分明细浮窗 ----------
 // 明细条数可能很多（TraeWork 每个签到奖励都是独立条目，常见 30+），
 // 故分页展示：每页 DETAIL_PAGE_SIZE 条，页码状态存在 detailState 里，
 // 翻页不重新请求（detailCache 已缓存该账号的完整响应）。
+//
+// 交互：**点击**积分标签打开，✕ / 点击浮窗之外 / Esc 关闭（三个关闭路径都归一到
+// closeCreditDetail）。为什么不用 hover：
+//   ① 浮窗开着时后台 loadState() 会重建卡片 DOM，被替换的元素不再派发 mouseleave
+//      ⇒ 浮窗变成孤儿、关不掉（用户实际遇到的「经常不能自动关闭」就是这个）；
+//   ② 触屏设备不派发 mouseenter/mouseleave，手机上既打不开也关不掉；
+//   ③ hover 模型把「翻页」与「移出即关」耦合成矛盾诉求（要翻页就得移进浮窗）。
 const DETAIL_PAGE_SIZE = 8;
-let detailTimer = null;
 let detailCache = {};
-// detailState 当前 tooltip 的展示状态：{uid, page}。
-// detailState 当前 tooltip 的展示状态：{uid, page}。
+// detailState 当前浮窗的展示状态：{uid, page}。
 let detailState = null;
+// detailOpenSeq 打开序号：快速连点两个账号时，只让「最后一次点击」的响应上屏。
+// 取代了 hover 版靠 detailTimer 的竞态守卫（点击式没有「等待期间鼠标移开」这回事）。
+let detailOpenSeq = 0;
+
+// closeCreditDetail 关闭浮窗（唯一的关闭入口，X / 点外部 / Esc / 切 tab 都走它）。
+function closeCreditDetail() {
+  const tip = $("creditTip");
+  if (tip) tip.style.display = "none";
+  detailOpenSeq++; // 让在途的明细请求失效，避免关掉后又被异步回调弹出来
+}
+
+// bindCreditDetailDismiss 绑定浮窗的外部关闭路径（绑定一次）。
+// 为什么用 document 级委托而不是给每个入口挂 handler：浮窗与卡片都是动态重建的，
+// 委托不受重建影响——这正是旧 hover 实现的失效根源（元素换掉后监听器一起消失）。
+function bindCreditDetailDismiss() {
+  document.addEventListener("click", (e) => {
+    const tip = $("creditTip");
+    if (!tip || tip.style.display === "none") return;
+    // 归属判定必须用事件传播路径（composedPath），不能用 e.target.closest：
+    // showCreditDetail → syncCreditsFromDetail 会在本次派发途中重写积分格 innerHTML，
+    // 把被点的 SPAN 从 DOM 摘掉；detached 节点的 closest() 恒为 null，
+    // 会让「点另一个账号的标签」被误判成「点外部」而把刚打开的浮窗关掉。
+    // composedPath 在派发时就已固化，不受中途 DOM 替换影响。
+    const path = e.composedPath ? e.composedPath() : [];
+    const inPath = (pick) => path.some((n) => n instanceof Element && pick(n));
+    if (inPath((n) => n.getAttribute("data-close-credit-tip") === "1")) { closeCreditDetail(); return; }
+    if (path.includes(tip) || tip.contains(e.target)) return;          // 浮窗内部（含翻页）不关
+    if (inPath((n) => n.classList.contains("acct-credits"))) return;   // 点另一个账号的标签 = 切换，不关
+    closeCreditDetail();                                               // 其余任何位置都关
+  });
+  // Esc 关闭：与其它弹层（设置/帮助/查找模型）的键盘行为一致
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCreditDetail(); });
+}
 
 async function showCreditDetail(e, uid) {
   const el = e.currentTarget;
-  if (detailTimer) { clearTimeout(detailTimer); detailTimer = null; }
+  const seq = ++detailOpenSeq; // 本次打开的身份；被更晚的打开或关闭动作作废时不再上屏
 
-  // 切换到另一个账号时重置页码；同一账号重复 hover 保留原页码。
+  // 切换到另一个账号时重置页码；同一账号重复点击保留原页码。
   const page = (detailState && detailState.uid === uid) ? detailState.page : 0;
 
   let d = detailCache[uid];
   if (!d) {
     try {
       d = await api("/api/account/resource_detail", { uid });
-      // 竞态守卫：等待接口期间鼠标已移开（hideCreditDetail 已排定关闭且未被
-      // tip hover/翻页取消）→ 不再弹出，避免 tooltip 残留在页面上。
-      if (detailTimer !== null) return;
+      // 竞态守卫：等待接口期间用户又点了别的账号 / 关闭了浮窗 → 本次结果作废。
+      if (seq !== detailOpenSeq) return;
       detailCache[uid] = d;
+      syncCreditsFromDetail(uid, d);
     } catch (err) { return; }
   }
   if (!d || !d.items || !d.items.length) return;
@@ -222,17 +264,30 @@ async function showCreditDetail(e, uid) {
     document.body.appendChild(tip);
   }
 
-  const rect = el.getBoundingClientRect();
+  // 位置由 CSS 固定（水平居中、距顶 12vh）：不再跟着被点卡片算 left/top，
+  // 这样后台重渲染、滚动都不会让浮窗跑偏，也避免窄屏越界。
+  void el;
   detailState = { uid, page };
   renderCreditDetail();
-  // 先渲染再量尺寸，才能决定向上还是向下弹出。
-  const h = tip.offsetHeight;
-  let top = rect.bottom + 4;
-  if (top + h > window.innerHeight) top = Math.max(4, rect.top - h - 4);
-  let left = rect.left;
-  if (left + tip.offsetWidth > window.innerWidth) left = Math.max(4, window.innerWidth - tip.offsetWidth - 10);
-  tip.style.left = left + "px";
-  tip.style.top = top + "px";
+  tip.style.display = "block";
+}
+
+// syncCreditsFromDetail 把卡片与汇总条的积分数字回写成明细响应的同源代码。
+// 顶层原本是 pool 快照（仅刷新事件/30min 自动循环更新），明细是 hover 实时值，
+// 区间内消耗会让「同屏两个数字对不上」；后端 ResourceDetail 现已把同一响应回写
+// pool 快照，前端这里再把卡片与汇总条改为同源——弹层展开那一刻全屏数字一致。
+// 只改展示状态与对应 DOM，不重请求、不全量重绘（全量重绘会替换正在 hover 的
+// 卡片节点，tooltip 锚点与鼠标事件会丢）。
+function syncCreditsFromDetail(uid, d) {
+  const a = (state.accounts || []).find((x) => x.uid === uid);
+  if (!a || a.credits_na) return;
+  a.credits = d.usable_remain || 0;
+  a.unusable_credits = d.unusable_remain || 0;
+  a.expiring_credits = d.expiring_remain || 0;
+  a.credits_stale = false;
+  const cell = document.querySelector(`.acct-credits[data-uid="${uid}"]`);
+  if (cell) cell.innerHTML = creditsText(a);
+  renderSummary();
 }
 
 // renderCreditDetail 按 detailState 重绘 tooltip（含分页控件与可用/不可用小计）。
@@ -274,7 +329,10 @@ function renderCreditDetail() {
     html += `<span class="detail-pg${page >= pages - 1 ? " off" : ""}" data-pg="${page + 1}">›</span>`;
     html += `</span>`;
   }
-  html += `<span class="detail-title">积分明细</span></div>`;
+  html += `<span class="detail-title">积分明细</span>`;
+  // 关闭按钮：桌面与触屏共用同一入口（触屏没有 hover，只能靠显式按钮）
+  html += `<button type="button" class="detail-close" data-close-credit-tip="1" title="关闭" aria-label="关闭积分明细">✕</button>`;
+  html += `</div>`;
   html += `<table class="detail-table"><thead><tr><th>套餐</th><th>总额</th><th>已用</th><th>剩余</th>`;
   if (hasExpiry) html += `<th>有效期</th>`;
   html += `</tr></thead><tbody>`;
@@ -322,28 +380,15 @@ function renderCreditDetail() {
   tip.innerHTML = html;
   tip.style.display = "block";
 
-  // 翻页：只改状态重绘，不重新请求接口。事件重挂由 hideCreditDetail 统一负责。
+  // 翻页：只改状态重绘，不重新请求接口。关闭路径由 bindCreditDetailDismiss 统一接管。
   tip.querySelectorAll(".detail-pg").forEach((btn) => {
     if (btn.classList.contains("off")) return;
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      if (detailTimer) { clearTimeout(detailTimer); detailTimer = null; } // 翻页即取消关闭
       const target = Number(btn.dataset.pg);
       if (Number.isFinite(target)) { detailState.page = target; renderCreditDetail(); }
     };
   });
-}
-
-function hideCreditDetail() {
-  detailTimer = setTimeout(() => {
-    const tip = $("creditTip");
-    if (tip) tip.style.display = "none";
-  }, 300);
-  const tip = $("creditTip");
-  if (tip) {
-    tip.onmouseenter = () => { if (detailTimer) { clearTimeout(detailTimer); detailTimer = null; } };
-    tip.onmouseleave = () => { tip.style.display = "none"; };
-  }
 }
 
 // ---------- 渲染 ----------
@@ -382,14 +427,14 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen" };
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen", cline: "Cline" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen", cline: "cline" };
 const chLabel = (k) => CH_LABEL[k] || "WorkBuddy";
 const chClass = (k) => CH_CLASS[k] || "wb";
 // 不支持显式签到（手动按钮）的渠道：
 // WorkBuddy 国际版不提供手动签到，而是自动对话保活领日活奖励；
 // 千问办公无签到活动；MonkeyCode 无签到端点；小浣熊无签到端点；Loomy 无签到端点；OpenCodeZen 匿名通道无账号概念（也无积分）。
-const NO_EXPLICIT_CHECKIN = new Set(["workbuddyai", "qwenwork", "monkeycode", "raccoon", "loomy", "oczen"]);
+const NO_EXPLICIT_CHECKIN = new Set(["workbuddyai", "qwenwork", "monkeycode", "raccoon", "loomy", "oczen", "cline"]);
 const noExplicitCheckin = (g) => NO_EXPLICIT_CHECKIN.has(g);
 // 导入型渠道：凭据由本机已登录的官方客户端提供，没有浏览器登录流程（见 internal/app/import_local.go）。
 const IMPORT_LOCAL_CHANNELS = new Set(["monkeycode", "raccoon", "loomy"]);
@@ -399,11 +444,15 @@ const isImportLocal = (ch) => IMPORT_LOCAL_CHANNELS.has(ch);
 // 小浣熊两个集合都命中 —— 弹窗里同时给「网页版登录」与「从客户端导入」两个动作。
 const WEB_LOGIN_CHANNELS = new Set(["raccoon"]);
 const hasWebLogin = (ch) => WEB_LOGIN_CHANNELS.has(ch);
+// 粘贴凭据型渠道：没有浏览器登录编排，凭据由用户从官方站点自行创建后粘贴进来。
+// Cline：app.cline.bot → 注册账号 → Account / API Keys 建 sk_ Key（见 internal/cline）。
+const PASTE_KEY_CHANNELS = new Set(["cline"]);
+const isPasteKey = (ch) => PASTE_KEY_CHANNELS.has(ch);
 // 无手动签到渠道的状态文案：国际版是「自动领日活奖励」，千问办公为「无签到」。
-const NO_CHECKIN_TAG = { workbuddyai: "自动领日活奖励", oczen: "不支持" };
+const NO_CHECKIN_TAG = { workbuddyai: "自动领日活奖励", oczen: "不支持", cline: "无签到" };
 const noCheckinText = (g) => NO_CHECKIN_TAG[g] || "无签到";
 // 无积分概念的渠道（匿名通道）：积分区域显示「不适用」，并隐藏刷新积分/明细入口。
-const NO_CREDITS = new Set(["oczen"]);
+const NO_CREDITS = new Set(["oczen", "cline"]);
 
 // creditsText 账号卡片的积分文案。
 // 拆成「可用 / 不可用 / 临期」三个数字：渠道（如 TraeWork）会下发官方客户端专用的
@@ -430,7 +479,7 @@ function creditsText(a) {
 }
 
 // 渠道汇总固定顺序（与添加按钮布局一致；traecode 是别名池不单独出现，qoder 下线仅存量兜底）
-const CH_SUMMARY_ORDER = ["workbuddy", "workbuddyai", "traework", "qodercn", "qodercom", "qwenwork", "glm", "oczen", "qoder"];
+const CH_SUMMARY_ORDER = ["workbuddy", "workbuddyai", "traework", "qodercn", "qodercom", "qwenwork", "glm", "cline", "oczen", "qoder"];
 
 // renderSummary 渠道积分汇总条：每渠道一行「可用总积分 / 临期」，末尾合计。
 // 数据全部来自 state.accounts（pool 实时值），与账号卡片同源；
@@ -611,7 +660,7 @@ function renderAccounts() {
       </div>
       <div class="acct-uid">UID: ${esc(shortUid(a.uid))}</div>
       <div class="acct-mid">
-        <div class="acct-credits"${noCredits ? "" : ` onmouseenter="showCreditDetail(event,'${a.uid}')" onmouseleave="hideCreditDetail()"`}>${creditsText(a)}</div>
+        <div class="acct-credits${noCredits ? "" : " clickable"}" data-uid="${a.uid}"${noCredits ? "" : ` onclick="showCreditDetail(event,'${a.uid}')" title="点击查看积分明细（含分页）" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showCreditDetail(event,'${a.uid}')}"`}>${creditsText(a)}</div>
         <div class="acct-checkin">${coolingTag}${checkinTag}</div>
       </div>
     </div>`;
@@ -694,16 +743,28 @@ function renderFees(fees) {
     return caps.length > 0 ? ` <span class="cap-icons">${caps.join("")}</span>` : "";
   };
 
+  // 思考档位标记（issue #96）：模型 ID 后的档位小字标，如 [low·high·max]。
+  // 只在上游目录声明时展示（reasoning_efforts 非空），不自行编造。
+  const effortTag = (m) => {
+    if (!m || !m.reasoning_efforts || !m.reasoning_efforts.length) return "";
+    const list = m.reasoning_efforts.join("·") + (m.default_reasoning_effort ? `（默认 ${m.default_reasoning_effort}）` : "");
+    return ` <span class="effort-tag" title="思考档位（上游目录声明）：${esc(list)}；客户端传 reasoning_effort 即可调档">[${esc(m.reasoning_efforts.join("·"))}]</span>`;
+  };
+
   // 上下文标记：模型 ID 后的 (1M)/(180K) 小字标。
-  // 只在上游接口真实返回时展示（has_context），不拿估算值充数。
+  // has_context = 上游接口真实返回（context_from_api）或本工具手工实测（hand_measured）。
+  // 实测值用带 * 的写法「(1M*)」+ tooltip 标注来源——不把实测冒充成上游官方值，
+  // 同时也不埋没它（cline 这类渠道上游根本不返回上下文，只能靠实测）。
   const ctxTag = (m) => {
     if (!m || !m.has_context || !m.context_window) return "";
-    return ` <span class="ctx-tag" title="上下文窗口：${fmtTokens(m.context_window)} tokens">(${fmtTokens(m.context_window)})</span>`;
+    const hand = m.hand_measured ? "*" : "";
+    const src = m.hand_measured ? "本工具实测值（仅供参考，非上游官方声明）" : "上游接口返回";
+    return ` <span class="ctx-tag${m.hand_measured ? " hand" : ""}" title="上下文窗口：${fmtTokens(m.context_window)} tokens（${src}）">(${fmtTokens(m.context_window)}${hand})</span>`;
   };
 
   // 能力文字摘要，拼进模型 tooltip。
   // 措辞说明：上游模型列表接口未声明某能力时，本工具不自行断言其「不支持」，
-  // 只说「未声明」——避免把缺失信息当成否定结论。
+  // 只说「未声明」；hand_measured（本工具实测）时改说「实测不支持」，如实标出来源。
   const capText = (m) => {
     if (!m) return null;
     const yes = [], unknown = [];
@@ -711,7 +772,11 @@ function renderFees(fees) {
     (m.supports_reasoning ? yes : unknown).push("思考模式");
     const parts = [];
     if (yes.length) parts.push(`支持：${yes.join("、")}`);
-    if (unknown.length) parts.push(`上游未声明：${unknown.join("、")}`);
+    if (unknown.length) parts.push(`${m.hand_measured ? "实测不支持" : "上游未声明"}：${unknown.join("、")}`);
+    if (m.reasoning_efforts && m.reasoning_efforts.length) {
+      parts.push(`思考档位：${m.reasoning_efforts.join("/")}${m.default_reasoning_effort ? `（默认 ${m.default_reasoning_effort}）` : ""}`);
+    }
+    if (m.hand_measured) parts.push("（能力与上下文为本工具实测值，仅供参考）");
     return parts.join("；");
   };
 
@@ -719,7 +784,8 @@ function renderFees(fees) {
   const modelTip = (m) => {
     const parts = [`模型：${m.model}`];
     if (m.has_context && m.context_window) {
-      parts.push(`上下文窗口：${fmtTokens(m.context_window)}`);
+      const src = m.hand_measured ? "（本工具实测，非上游官方值）" : "";
+      parts.push(`上下文窗口：${fmtTokens(m.context_window)}${src}`);
       if (m.max_tokens) parts.push(`最大输出：${fmtTokens(m.max_tokens)}`);
     } else {
       parts.push("上下文窗口：未知");
@@ -762,7 +828,7 @@ function renderFees(fees) {
     // 完整 ID：裸名补上渠道前缀；模型名本身已带前缀则原样用
     const full = raw.includes("/") ? raw : (chPrefix ? `${chPrefix}/${raw}` : raw);
     const copyTip = `点击复制：${full}`;
-    const line = `<div class="mline"><code class="fee-model-copy" data-mid="${esc(full)}" role="button" tabindex="0" title="${esc(modelTip(m))}\n${copyTip}">${esc(short)}</code>${ctxTag(m)}${capIcons(m)}${noteCell(m)}</div>`;
+    const line = `<div class="mline"><code class="fee-model-copy" data-mid="${esc(full)}" role="button" tabindex="0" title="${esc(modelTip(m))}\n${copyTip}">${esc(short)}</code>${ctxTag(m)}${effortTag(m)}${capIcons(m)}${noteCell(m)}</div>`;
     // 仅当完整ID != 短名时才显示可复制的完整 ID 行，避免裸名模型重复
     const idRow = full !== short
       ? `<span class="full-id" data-mid="${esc(full)}" title="点击复制完整模型 ID：${esc(full)}">${esc(full)}</span>`
@@ -865,6 +931,7 @@ async function checkin(uid) {
     // 避免用户看到「无可用签到活动」误以为失败。
     if (!r.ok && r.retryable) toast(`暂未领到：${r.msg}（10:00–12:00 窗口内会自动重试）`);
     else toast(r.ok ? `签到成功：${r.msg}（剩余 ${r.remain}）` : `签到：${r.msg}`);
+    delete detailCache[uid]; // 签到改变余额，旧明细缓存会与新顶层打架
     loadState();
   } catch (e) { toast(e.message); }
 }
@@ -873,6 +940,7 @@ async function refreshOne(uid) {
   try {
     const r = await api("/api/account/refresh", { uid });
     toast(`刷新成功：剩余积分 ${r.remain}`);
+    delete detailCache[uid]; // 顶层已更新，旧明细缓存须作废，否则「新顶层+旧弹层」
     loadState();
   } catch (e) { toast(e.message); }
 }
@@ -903,6 +971,7 @@ async function checkinAll() {
   $("btnCheckinAll").disabled = true;
   try {
     const r = await api("/api/account/checkin_all", {});
+    detailCache = {}; // 批量签到改变余额，全部明细缓存作废
     const ok = (r.results || []).filter((x) => x.ok).length;
     const pending = (r.results || []).filter((x) => !x.ok && x.retryable).length;
     const skip = (state.accounts || []).filter((a) => noExplicitCheckin(a.group)).length;
@@ -920,6 +989,7 @@ async function refreshAll() {
   $("btnRefreshAll").disabled = true;
   try {
     const r = await api("/api/account/refresh_all", {});
+    detailCache = {}; // 顶层已全部更新，全部明细缓存作废
     toast(r.busy ? "已有刷新任务进行中" : `积分刷新完成：成功 ${r.ok} / 失败 ${r.failed}`);
     loadState();
   } catch (e) { toast(e.message); } finally {
@@ -940,6 +1010,7 @@ const NO_CHECKIN_LOGIN_HINT = {
   raccoon: "（支持「网页版登录」与「从客户端导入」两种方式；access_token 约 1 小时，本工具会自动续期，上游刷新时会轮换 refresh_token）",
   loomy: "（凭据来自本机已登录的 Loomy 客户端；上游无续期接口，约 14 天后需重新登录并再次导入）",
   glm: "（登录后请按下方指引复制 refresh_token 粘贴回来）",
+  cline: "（无需登录：在 app.cline.bot 注册账号，Account / API Keys → Create API Key 后粘贴即可；Key 不过期也不轮换）",
 };
 function promptLogin(channel) {
   pendingChannel = channel;
@@ -973,6 +1044,17 @@ function promptLogin(channel) {
     return;
   }
 
+  // 粘贴凭据型渠道（Cline）：弹专用输入框，而不是「打开浏览器登录」。
+  // Cline 的凭据是官方 API Key，创建动作发生在 app.cline.bot 网页里，本工具无法代劳，
+  // 所以这里没有轮询/回调，只有一次「验证 + 落盘」（后端只调 /api-keys，零 token 消耗）。
+  if (isPasteKey(channel)) {
+    $("clineKeyInput").value = "";
+    $("clineErr").textContent = "";
+    $("clineWarn").classList.add("hidden");
+    $("clineOverlay").classList.remove("hidden");
+    setTimeout(() => $("clineKeyInput").focus(), 30);
+    return;
+  }
   // 纯导入型渠道：文案与动作都不同（读本机客户端凭据，而不是打开浏览器登录）。
   if (isImportLocal(channel)) {
     $("lcTitle").textContent = "导入 " + name + " 账号";
@@ -1134,6 +1216,31 @@ function cancelGLMLogin() {
   $("glmOverlay").classList.add("hidden");
 }
 
+// submitClineKey 提交用户粘贴的 Cline 官方 API Key。
+// 后端只做「GET /api/v1/api-keys 验证 + 落盘」，零 token 消耗；
+// 返回的 warning 非空表示「这把 Key 与已有账号同属一个 Cline 账号」——
+// 官方配额按账号计（…UsageCostUSDPerUser），同账号多 Key 不会扩额度，必须显式告知。
+async function submitClineKey() {
+  const key = ($("clineKeyInput").value || "").trim();
+  if (!key) { $("clineErr").textContent = "请粘贴 API Key（sk_ 开头）"; return; }
+  const btn = $("btnClineSubmit");
+  btn.disabled = true;
+  $("clineErr").textContent = "验证中…";
+  try {
+    const r = await api("/api/login/cline_key", { api_key: key });
+    $("clineOverlay").classList.add("hidden");
+    $("clineKeyInput").value = "";
+    if (r && r.warning) toast(r.warning);
+    toast("Cline 账号已添加");
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("clineErr").textContent = e.message || "验证失败";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // 手工兜底：粘贴 refresh_token
 async function submitGLMToken() {
   const token = ($("glmTokenInput").value || "").trim();
@@ -1187,8 +1294,8 @@ async function toggleAutostart() {
 
 // ---------- 设置弹层（统一配置：监听/API-Key/签到/自启/模型路由/渠道代理） ----------
 // PROXY_CHANNELS 渠道上游代理列表（顺序与面板渠道序一致；旧 qoder 已下线不提供代理配置）。
-const PROXY_CHANNELS = ["oczen", "workbuddy", "workbuddyai", "qodercn", "qodercom", "traework", "qwenwork", "glm", "monkeycode", "raccoon", "loomy"];
-const PROXY_HINT = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", oczen: "OpenCodeZen" };
+const PROXY_CHANNELS = ["oczen", "workbuddy", "workbuddyai", "qodercn", "qodercom", "traework", "qwenwork", "glm", "cline", "monkeycode", "raccoon", "loomy"];
+const PROXY_HINT = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", cline: "Cline", oczen: "OpenCodeZen" };
 
 // renderProxyList 按当前 state.proxies 渲染每渠道一个输入行。
 function renderProxyList() {
@@ -1550,6 +1657,9 @@ function bind() {
   $("btnGLMSubmit").onclick = submitGLMToken;
   $("btnGLMCancel").onclick = cancelGLMLogin;
   $("btnGLMToggleManual").onclick = () => $("glmManual").classList.toggle("hidden");
+  $("btnAddCline").onclick = () => promptLogin("cline");
+  $("btnClineSubmit").onclick = submitClineKey;
+  $("btnClineCancel").onclick = () => $("clineOverlay").classList.add("hidden");
   $("btnCheckinAll").onclick = checkinAll;
   $("btnRefreshAll").onclick = refreshAll;
   $("btnAddTime").onclick = addTime;
@@ -1613,6 +1723,10 @@ function bind() {
   $("renameOverlay").onclick = (e) => { if (e.target === $("renameOverlay")) closeRename(); };
   $("helpOverlay").onclick = (e) => { if (e.target === $("helpOverlay")) closeHelp(); };
 
+  // 积分明细浮窗的外部关闭路径（✕ / 点浮窗之外 / Esc）：document 级委托，绑定一次。
+  // 浮窗与账号卡片都会随时重建，委托不受重建影响。
+  bindCreditDetailDismiss();
+
   $("btnHelp").onclick = openHelp;
   $("btnAbout").onclick = openAbout;
   $("btnHelpClose").onclick = closeHelp;
@@ -1669,6 +1783,33 @@ function fmtTokensFull(n) {
   return Number(n).toLocaleString("zh-CN");
 }
 
+// cacheCell 渲染「缓存利用率」单元格。**优雅降级的三态**（后端约定）：
+//   cr_cov > 0 → 有上报样本，显示百分比（可准确到 0%，那是真没命中）
+//   cr_cov = 0 → 上游不提供该维度（glm / raccoon 等）→ 显示「—」，**绝不显示 0%**
+// 把「命中率为零」与「不知道」区分开是本列的核心要求：后者显示 0% 会误导用户
+// 以为换渠道/改提示词就能改善，而实际上是上游根本不回报这个指标。
+function cacheCell(r) {
+  const cov = Number(r.cr_cov) || 0;
+  if (cov <= 0) return `<span class="muted" title="该模型的上游不提供缓存命中字段（本工具不做估算）">—</span>`;
+  const hit = Number(r.cr) || 0;
+  const pct = (hit / cov) * 100;
+  // 样本量少时刻意标低可信度：单次请求的命中率很可能不代表稳态
+  const n = Number(r.cr_reqs) || 0;
+  const tip = `命中 ${fmtTokensFull(hit)} / 上报请求 prompt ${fmtTokensFull(cov)}（${n} 次上报请求）`;
+  const shown = pct >= 10 ? pct.toFixed(1) : pct.toFixed(2);
+  return `<span class="cache-pct" title="${esc(tip)}">${shown}%</span>`;
+}
+
+// renderUsageCacheCard 汇总卡：无任何上报样本时显示「—」（同样不伪造 0%）
+function renderUsageCacheCard(t) {
+  const cov = Number(t.cr_cov) || 0;
+  const el = $("ucCache");
+  if (cov <= 0) { el.textContent = "—"; el.title = "当前窗口内没有渠道上报缓存字段"; return; }
+  const pct = ((Number(t.cr) || 0) / cov) * 100;
+  el.textContent = (pct >= 10 ? pct.toFixed(1) : pct.toFixed(2)) + "%";
+  el.title = `命中 ${fmtTokensFull(t.cr)} / 上报请求 prompt ${fmtTokensFull(cov)}（${t.cr_reqs || 0} 次上报请求）；未上报的渠道不计入分母`;
+}
+
 const CH_NAMES = {
   workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork",
   qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", oczen: "OpenCodeZen",
@@ -1689,6 +1830,7 @@ function renderUsage(st) {
   $("ucReqs").textContent = fmtCredits(st.token.requests);
   $("ucSpend").textContent = fmtCredits(st.credit.spend);
   $("ucEarn").textContent = fmtCredits(st.credit.earn);
+  renderUsageCacheCard(st.token || {});
 
   renderModelTable(st.token.by_model || [], usageDays);
   renderCreditTab(st.credit || {});
@@ -1698,14 +1840,15 @@ function renderUsage(st) {
 
 function renderModelTable(rows, days) {
   const tb = $("tblModels").querySelector("tbody");
-  if (!rows.length) { tb.innerHTML = `<tr><td colspan="5" class="empty-cell">暂无数据（流水自本功能上线后开始记录）</td></tr>`; return; }
+  if (!rows.length) { tb.innerHTML = `<tr><td colspan="6" class="empty-cell">暂无数据（流水自本功能上线后开始记录）</td></tr>`; return; }
   const top = rows.slice(0, MODEL_TOP_N); // 前 20 名，已按 token 降序
   tb.innerHTML = top.map((r) => {
     const avg = days > 1 ? Math.round((r.pt + r.ct) / days) : (r.pt + r.ct);
     return `<tr>
       <td>${esc(r.model)}</td><td><span class="badge ${chClass(r.channel)}">${esc(chLabel(r.channel))}</span></td>
       <td class="num">${fmtCredits(r.requests)}</td><td class="num">${fmtTokensFull(r.pt + r.ct)}</td>
-      <td class="num">${fmtTokensFull(avg)}</td></tr>`;
+      <td class="num">${fmtTokensFull(avg)}</td>
+      <td class="num">${cacheCell(r)}</td></tr>`;
   }).join("");
 }
 
@@ -1828,9 +1971,8 @@ function bindMainTabs() {
       $("mtabAccounts").classList.toggle("hidden", b.dataset.mtab !== "accounts");
       $("mtabUsage").classList.toggle("hidden", b.dataset.mtab !== "usage");
       $("mtabStats").classList.toggle("hidden", b.dataset.mtab !== "stats");
-      // 切换主 tab 强制收起积分明细 tooltip，避免残留浮在其他页签上
-      const tip = $("creditTip");
-      if (tip) { tip.style.display = "none"; if (detailTimer) { clearTimeout(detailTimer); detailTimer = null; } }
+      // 切换主 tab 强制收起积分明细浮窗，避免残留浮在其他页签上
+      closeCreditDetail();
       if (b.dataset.mtab === "usage") {
         loadUsage(); // 切到用量 tab 时拉最新（首次渲染自动刷新）
         if (usageChart) usageChart.resize();
@@ -2093,7 +2235,7 @@ function renderExpiry(ex) {
 
 // 模型消耗（今日，按积分降序）：Trae 系积分加「≈」（分摊估算），平均速度=成功请求实测均值
 function renderModels(models) {
-  let mh = `<tr><th>#</th><th>模型</th><th>次数</th><th>Token</th><th>积分</th>` +
+  let mh = `<tr><th>#</th><th>模型</th><th>次数</th><th>Token</th><th>缓存</th><th>积分</th>` +
     `<th title="成功请求实测均值：tok/s = 生成 token ÷ 生成耗时（按时长加权）；TTFB = 首字节耗时算术平均">平均速度</th></tr>`;
   models.forEach((m, j) => {
     const isTrae = isTraeChannel(m.model);
@@ -2117,10 +2259,12 @@ function renderModels(models) {
       : "—";
     mh += `<tr><td class="st-idx">${j + 1}</td>` +
       `<td class="st-mono" title="${esc(m.model)}">${esc(m.model)}</td>` +
-      `<td>${fmtCredits(m.reqs)}</td><td>${fmtTokensFull(m.tokens)}</td><td>${creditCell}</td>` +
+      `<td>${fmtCredits(m.reqs)}</td><td>${fmtTokensFull(m.tokens)}</td>` +
+      `<td class="st-mono">${cacheCell(m)}</td>` +
+      `<td>${creditCell}</td>` +
       `<td class="st-mono">${perfCell}</td></tr>`;
   });
-  $("stModels").innerHTML = models.length ? mh : `<tr><td class="st-empty" colspan="6">今日暂无消耗</td></tr>`;
+  $("stModels").innerHTML = models.length ? mh : `<tr><td class="st-empty" colspan="7">今日暂无消耗</td></tr>`;
 }
 
 // 请求日志：降序渲染（最新在最上）；tok/s 仅流式有值，0/空给「—」

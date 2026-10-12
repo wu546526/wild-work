@@ -35,7 +35,7 @@ Wild-Work 是 WorkBuddy（国内版+国际版）/TraeWork/Qoder 多渠道账号�
 | R7 | **移除 wails / WebView2 全部依赖** | 省内存与运行时；平台能力封装进 `internal/platform`（build tag 拆分） |
 | R8 | daemon 单进程：一个 `http.Server` 同时服务 OpenAI 端点 + 管理 API + 静态 UI | 沿用 server 现有 ServeMux 扩展 |
 | R9 | 核心业务（pool/scheduler/upstream/traework/server/login/config/auth/provider）**整体复用**，格式零迁移 | config.json / auths/ / data/state.json 兼容旧版；旧 state.json 自动迁移到 state-workbuddy.json |
-| R10 | 新增渠道扩展方式：实现 `provider.Upstream` 接口 + auth 加载器 + 注册 Runtime | 模型前缀 `channel/<model>` 路由；已实现 WorkBuddyCN(国内) + WorkBuddyAI(国际) + TraeWork + TraeCode(与 TraeWork 共账号，function=solo_agent) + QoderCN + QoderCOM(国际) + 千问办公(qwenwork) + MonkeyCode(monkeycode，平台托管模型) + 小浣熊(raccoon) + Loomy(loomy) + 智谱清言(glm) + OpenCodeZen(oczen 匿名) 十二渠道；旧 Qoder（`qoder/*`，QoderWork）已从界面下线但路由保留 |
+| R10 | 新增渠道扩展方式：实现 `provider.Upstream` 接口 + auth 加载器 + 注册 Runtime | 模型前缀 `channel/<model>` 路由；已实现 WorkBuddyCN(国内) + WorkBuddyAI(国际) + TraeWork + TraeCode(与 TraeWork 共账号，function=solo_agent) + QoderCN + QoderCOM(国际) + 千问办公(qwenwork) + MonkeyCode(monkeycode，平台托管模型) + 小浣熊(raccoon) + Loomy(loomy) + 智谱清言(glm) + OpenCodeZen(oczen 匿名) + Cline(cline，官方 sk_ Key 免费池) 十三渠道；旧 Qoder（`qoder/*`，QoderWork）已从界面下线但路由保留 |
 | R11 | Windows 产物在 WSL 交叉编译（`GOOS=windows CGO_ENABLED=0`，已验证可行）；macOS 产物走 GitHub Actions macos-latest（cgo 必需） | WSL 无法编 darwin cgo；CI 增加 darwin job |
 | R12 | **无桌面 Linux 使用 `--no-tray` 参数** | 无参启动在无 DBus 环境托盘 panic 直接 exit 并提示；`--no-tray` 跳过托盘打印信息阻塞等待 Ctrl+C |
 | R13 | **三接口兼容采用两层结构：内层 handler 不动，新增 `internal/gateway` 边缘层**，经 **in-process 调用**（`io.Pipe` + ResponseWriter 形状）复用内层 | 代码量比内联重构多 20%，但改动面小一个数量级（主链路仅 2 处调用点 + 1 个访问器），回归风险低、可脱离 pool 单测。**不得用 HTTP 自环**（`0.0.0.0` 监听不可作目标、鉴权双份、启动竞态） |
@@ -71,6 +71,11 @@ Wild-Work 是 WorkBuddy（国内版+国际版）/TraeWork/Qoder 多渠道账号�
 | R42 | **渠道本地模型校验必须取「静态表 ∪ 动态目录」的并集**（2026-10-05） | **背景**：raccoon / loomy 都做本地模型名校验（上游对未知模型名**静默回落到默认模型**并返回 200，不校验会让用户以为在用 A、实际扣 B 的额度），但实现只查**静态表**（`KnownModel(id)`）⇒ 上游目录新增的模型会被本地 400 误拒，而**同一个模型正被 `/v1/models` 正常列出**（后者读的是动态目录 `FetchModels` 结果）——表现为「面板列出却调不动」。**实测（2026-10-05）**：raccoon 账户 `/v1/models` 列出 9 个模型，其中 `sn-sensenova-6-8-flash` 调对话被本地 400 `model_not_found`，但直连上游同一模型 **HTTP 200 正常服务**（`sn-sensenova-6-8-flash-lite` 在静态表里、`sn-sensenova-6-8-flash` 不在，二者仅差一个后缀）。**修法**：`fetchCatalog` / `fetchModels` 成功后把目录里的模型名记进 Client（`liveIDs`，**单调扩大、只增不减**——避免目录瞬时抖动把可用模型判成未知），`ChatStream` 改查 `c.knownModel()`（静态表 ∪ liveIDs）。两渠道同款修复 + 回归测试 `TestKnownModelAcceptsLiveCatalog`（去掉并集即失败）。**顺带**：给两个 Client 加 `Base` 字段（默认常量端点，测试注入 httptest 假上游），避免为写这条测试而把 `LLMBase`/`GatewayBase` 从 const 改成 var |
 | R43 | **运行统计（`internal/stats`）与用量流水（`internal/ledger`）是两套并列口径，不合并、不互校**（2026-10-07，PR #71–#73） | **背景**：新增「运行统计」tab 时引入了第二套统计面。分工：`ledger` = 磁盘 JSONL 双流水（`data/ledger/{usage,credit}-*.jsonl`），账号**条目差分**口径，按需扫描聚合（R17）；`stats` = 内存实时 + 按日归档 `data/stats.json`，「今日」口径——消耗走**余额下降差值**、收入走**日志签到事件**（`events.go` 正则解析 `app.log`，因「登录即自动签到」等场景条目晚于入账建立，差值恒 0 漏记）、逐请求 token 走 **usage 帧精确值**（`usage.go`）。**决议**：两者**零共享状态、零互相写入**（stats 仅只读 `ledger.Query(1)` 取当日作废），各自标注口径、互不引用；**数字天然不同是设计而非缺陷**（差值含积分包到期作废，ledger 已拆 spend/expire），**不追求对齐**。**边界**：`ledger` 仍是面板「用量与积分」的数据源与 issue #67 等待修的口径；`stats` 只服务「运行统计」tab。新增统计需求时**先明确归属**（精确拆分→ledger；实时/今日/趋势→stats），**不得**为对齐数字而改动另一侧。**注入纪律**：stats 全部数据输入走**进程内直调**（`allStatuses` / `handler.StickySnapshot` / `ledger.Query`），**不得** HTTP 自环（R13）；`main.go` 须 `go appInst.StartStatsFeeders(sctx)`（漏接线即静默无数据，同 R34 家族） |
 | R44 | **小浣熊登录改用「网页版 CDP 捕获」，废弃桌面协议回调**（2026-10-10） | **背景**：原「浏览器授权登录」靠改写 HKCU 的 `office-raccoon://` 协议注册来接住深链授权码（R41），仅 Windows 可用、要求本机装官方客户端、且与客户端抢协议。**实测**（`ref/xiaohuanxiong_web_20261010.saz`）：网页版登录成功后前端 JS 会把凭据写进 Cookie `raccoon_refresh_token`（域 `.xiaohuanxiong.com`），且该凭据与桌面端**同一套**（JWT 无平台声明）——实测目录/余额/推理/刷新四项全通，`model_catalog` 的 **9 个模型全部可用**。**修法**：`internal/login_raccoon` 改为网页版流程（`web.go`）——拉起**独立 profile** 的 Edge/Chrome（复用 `internal/cdp`）打开 `office.xiaohuanxiong.com/home?loginModal=true` → CDP 轮询 Cookie → **判据是 JWT `owner_type==users`**（访客也下发 Cookie，见 R28 同款教训）→ 调 `/api/web/auth/v1/refresh` 换取并落盘凭据。**跨平台**（纯 HTTP + 系统浏览器，不再依赖注册表）；桌面协议登录代码（`protocol*.go` 的 Hijack/Backup/restore、`--raccoon-callback` 入口）**保留但不再调用**，仅作旧版注册表残留的启动自愈（`healRaccoonProtocol`）。**「从客户端导入」路径保留**（`import_local.go`）。**已知限制（面板弹窗已告知）**：上游 refresh **轮换 refresh_token**，若同账号凭据被本工具与浏览器/客户端**共用**会互踢；要并存须用本流程**单独登录一次**（新建独立会话，`sid` 不同）。回归测试 `internal/login_raccoon/login_test.go`（owner_type 甄别 / Poll 状态机 / 并发拒绝 / 幂等 Shutdown） |
+| R45 | **明细与刷新路径同源回写 pool 快照（`creditSnapshot`）**（2026-10-11） | **背景**：面板「同屏两个数字对不上」——账号卡片/汇总条的积分与 hover 明细弹层的数字不一致。**实测**：同一响应内上游汇总字段==明细池相加，确认非上游口径漂移；差异实为时差——旧实现里 pool 快照只被「刷新事件」（手动刷新/全部刷新/自动循环）更新，而明细是 hover 时的实时值，两者必然相差区间内消耗量。**修法**：`app.creditSnapshot` 取数成功即 `SetCreditDetail` + ledger 差分（`creditTotals` 与 `ResourceDetail` 共用，删掉三处各自回写）；`ResourceDetail` 扩展返回 expiring/unusable，`/api/account/resource_detail` 响应新增 `expiring_remain`；前端 `showCreditDetail` 用响应的 `usable_remain/expiring_remain/unusable_remain` 回写卡片与汇总条（`data-uid` 定位，不全量重绘以免丢失正在 hover 的 tooltip 锚点），`checkin/refreshOne/checkinAll/refreshAll` 成功后清 `detailCache`。回归测试 `TestResourceDetailWritesBackPoolSnapshot`（去掉回写即失败） |
+| R46 | **Cline 渠道（`cline/*`）= 多账号官方 API Key 池 + 免费模型调度器**（2026-10-10；入口路径 2026-10-12 用户订正） | 凭据是**官方文档化的 `sk_` API Key**（入口：`app.cline.bot` → 注册账号 → `Account / API Keys` → `Create API Key`；旧记「Settings → API Keys」有误），**不是** cline2api 那套 WorkOS device-code OAuth：实测两者模型面等价，而 Key 不过期、**不轮换** ⇒ R26/R44 的「同凭据多处使用互踢」在本渠道不存在，且零登录编排。**必带非空 `X-CLIENT-TYPE` 头**（值随意，实测 `bogus-value` 也放行；缺失/空值 ⇒ 全部 `cline-free/*` 返回 403 `API_REQUEST_ERROR_CODE`，且**不报错不崩溃**、只表现为免费模型消失，属 R34 家族的静默失效；由 `TestChatStreamAlwaysSendsClientTypeHeader` + live 的 `TestLiveAliasNeedsClientType` 双重锁死）。模型面**不做任何本地假设**（2026-10-12 简化，用户裁定）：**绑死上游** `recommended-models` 的 `free[]` 数组**原样透传**——ID 保留 `cline-free/*` 别名不改写（不用厂商真实名：用户在 Cline 后台实测，免费入口是别名条目而真实名会扣费，但计价逐请求抽签，本渠道不承诺价格）、不做基名去重、不按 tag/后缀过滤；**删除**硬编码静态表与 `/api/v1/models` 拉取（458 条 OpenRouter 镜像对免费池定位无信息量）。本地校验集 = 暴露集 = `free[]`（构造即一致）；**冷启动放行**（目录未拉到过时不拦，否则 daemon 重启后第一批请求全被本地 404，放行的最坏结果只是让上游给权威错误）；上游抖动时用已知集兑底不掏空面板。上游**确无余额/额度端点**（`/credits` `/usage` `/billing` `/quota` `/me` 等 12 个候选实测全 404，只有 `/api-keys` 与 `/plans` 存在）⇒ `UserResource` 恒 0 且**不得返回 error**，面板积分位「不适用」（`creditsNAKind`），实际花费只来自逐请求 `usage.cost`（入 ledger）。签到/保活/定时任务**全关**（`CheckinHours`/`KeepaliveHours` = `[]int{}`，R39）+ **`go clineSch.Run(sctx)`**（R34）；`noExplicitCheckin` 含 Cline。**不承诺价格**：`free` 命名空间与 `is_byok`/`provider` 实测**都不能**当判据（同前缀有扣费、非 free 后缀反倒 cost=0，且同一 ID 相邻两笔计价会漂移）⇒ 费率表标「不适用」，一切以实测 `usage.cost` 为准。面板文案必须写明「额度按**账号**计（官方字段 `…UsageCostUSDPerUser`），同账号多把 Key 共享一份额度」，并在检测到同账号时告警（依据 `/api-keys` 返回本账号全部 Key）。**2026-10-12 压测订正三条**：① **发往上游的 body 必须强制 `stream:true`**——handler 对上游响应一律按 SSE 解析（流式 Stream / 非流式 Aggregate 都只认 `data:` 帧），客户端发 `stream:false` 时上游回非流式 JSON 信封 → `errEmptyStream` → 502 `upstream_parse` → 并当作账号连续错误冷却整条渠道（实测一次非流式请求后 4 个免费模型全部 503 约 60s）；`sse.go` 的 Aggregate 注释早已假定该不变量却未落实，已补 `forceStream` + 回归测试。② **地区限制模型不得罚号**：`muse-spark-1.3-contributor` 国内直连恒回 403 `not available in your region`，须归 `ErrPassthrough`（原先落 ErrClient 可轮换 ⇒ 重试耗尽冷却账号，同账号其余 3 个模型一起挂）。③ **上游不返回上下文/能力字段**（free[] 仅 id/name/description/tags），客户端靠 `/v1/models` 的 `context_length` / `architecture.input_modalities` 判断压缩时机与能否收图，故本渠道维护 `measuredCaps` **实测表**（三暗号头/中/尾回忆验证排除静默截断；>700K prompt 首字节 >90s 会被本工具 90s 响应头超时中断，取保守下界；`ContextFromAPI` 保持 false 不冒充上游声明）：实测值为「本工具 90s 响应头超时」压制下的下界，按用户裁定 2026-10-12 **向上取一档**：mimo 实测 728K→报 1M、muse 实测 928K→报 1M、step-5 实测 800K→报 1M、solar 实测 400K→报 512K（客户端按 context_length 判断压缩时机，略宽报比偏窄更贴合真实容量，超限时上游会给权威错误）；图像能力：mimo/step-5/muse ✅、solar ❌（上游 404 no image endpoints，muse 另需渠道代理）；四者 tool_calls 均实测通过。 |
+| R47 | **Cline 的 429 分两类：OpenRouter 侧共享上限不得软化账号**（2026-10-10，R38 同族扩展） | 上游把真实状态**压平成 HTTP 500**（`… from Openrouter: request failed with status 429 …`）⇒ `Classify` 必须正则取**内层**三位状态码，否则 429 被归成 5xx（违反不变量 15 的「429 优先」）。挖开后是两种语义相反的 429：① **共享出口上限**——`limit_rpd` / `Daily limit reached` / `temporarily rate-limited`，落在「Cline 自己的 OpenRouter key」上（路由判据：响应 `id` 前缀 `gen-` = OpenRouter，`gen_` = Cline 自有网关，实测 9 个 ID 零反例，是成功路径上**唯一可用**的聚合器标识；`is_byok`/`provider` 均已被证伪）⇒ **换 Cline 账号必然复现** ⇒ 归 `ErrPassthrough`（不计账号错、不冷却、不换号），并把该 model 记入渠道内 `capped`（期间从 `/v1/models` 摘除，TTL 1h 自愈；实测 `gemma-4-26b` 上轮 429、本轮 200，故必须可恢复）；② 无上述文案的 429 ⇒ 才是真账号级（依据 `plans` 的 `…UsageCostUSDPerUser`）⇒ `ErrSoftRate` 冷却 + 同请求换号（R29 全量适用，本渠道**不置** `SingleAccount`）。**不区分的后果**：渠道只有 3 个模型，`pool.CooldownModel` 在 ≥2 模型冷却时升级整号冷却 ⇒ 所有 Key 被逐个轮空 → `503 no_healthy_account`（正是 R16/R38 的误伤形态）。另一族必须处理的是 **HTTP 200 + 流内 `error` 帧 + 上游自己发 `[DONE]`**（`stream_initialization_failed`，实测另有数字 `502`）：R36 的「截断时不发 [DONE]」在此不适用（上游已发），需要识别 error 帧 → 返回 `StreamError`（实现 `StreamErrorClassifier`，R40）；为此在 `internal/upstream` 新增最小导出 `StreamWith`（同时带 hintFn 与 onUsage 两个钩子，既有三个导出各只带一个）。`max_tokens` 实测：8→上游 400、16→500 `empty response content`（推理吃光预算 ⇒ 可见内容为 0）、64~200000 全通、1e6→拒 ⇒ `PrepareBody` 缺省**不传**、<64 抬到 64、>200000 压到 200000；**强制 stream=true 并不能豁免这条**。 |
+| R48 | **`normalizeToolTurnContent` 给 assistant 补 content 不再以 tool_calls 为前提**（2026-10-11） | **实测**：CodeBuddy 客户端在「思考中途被打断」时，会把半截思考存成 `{"role":"assistant","reasoning":"…"}`（**无 content、无 tool_calls**）；该空壳留在历史里后，traecode/SOLO 对**每一发**请求都回流内 `event:error` `4001 the param is invalid`（与「中毒进历史」同类，重启客户端也不恢复，只能新建会话）。旧实现只在 assistant **带 tool_calls** 时补空串，普通 assistant 刻意放过（注释「无证据会出问题」）⇒ 空壳原样透传。**修法**：`case "assistant", "tool"` 一律补 `content:""`，不再判 tool_calls。**重放坐实**（一份 129 条消息的完整会话，同一条畸形消息）：原样 → 0.6s 即 4001；删掉空壳或补 `content:""` → 均正常出流 ⇒ 上游接受空串，故补空串（保留历史结构）而非丢消息。回归测试 `internal/server/handler_tool_content_test.go`（含 reasoning-only 空壳用例，断言 reasoning 字段不被误删） |
+| R49 | **思考档位只透传上游声明，绝不编造**（2026-10-12，issue #96） | 用户要求数据面透出各模型的思考档位（Buddy2api v2.1.11 同款能力）。**原则**：`provider.ModelInfo` 新增 `ReasoningEfforts`/`DefaultReasoningEffort`/`CanDisableThinking`（三态指针），**上游目录声明了才透出，未声明时整个 reasoning 对象不出现**——把「未声明」显示成任何具体档位都是编造（同 ContextFromAPI 哲学）。接线三处：workbuddy CN（`/console/enterprises/personal/models` 的 `reasoning.supportedEfforts/defaultEffort/canDisableThinking`，deepseek 系只有老式 `effort` 默认档时回退取它）、workbuddyai（v2/v3 目录同形状，mergeV3 非空者优先）、loomy（`reasoning_efforts` 是上游权威档位，顺带 clampEffort 仍用静态表——目录抖动不该改变出站行为）。**透出面**：`/v1/models` 加 `supports_reasoning` + `reasoning{supported_efforts,default_effort,can_disable_thinking}`（Buddy2api 蛇形命名）；`/api/fees` 加 `reasoning_efforts/default_reasoning_effort`；面板费率表模型 ID 后 `[low·high·max]` 紫色小字标 + 模型搜索框同款。**清洗**：`provider.CleanEfforts` 去空白/去重/去空串/全无效归 nil（上游实测下发过 `"max","max",""` 这种脏列表）。qoder 系/qwenwork/glm/raccoon/oczen/cline/monkeycode 上游无档位声明，不参与。回归：`internal/upstream/reasoning_test.go`、`internal/workbuddyai/reasoning_test.go`、`internal/loomy/reasoning_test.go`、`TestModelEntryReasoning*`、`scripts/ui-static-check.mjs` 档位断言 |
 
 ## 2. 架构选型（依据）
 
@@ -107,7 +112,7 @@ wild-work
 | 登录层 | 启用管理密码时先登录（HttpOnly cookie 会话）；设置弹层内置「退出登录」 |
 | 账号管理 | 双列卡片网格，账号名/UID/积分/签到状态，图标按钮操作（签到/刷新/停用/删除）；顶部积分汇总条 chip 可点击筛选（PR #68） |
 | 自动签到 | 签到时间（HH:MM 多组）+ 开机自启开关（左右布局） |
-| 用量与流水 | token 与积分流水（ledger 口径，R17）；token / 积分两个子 tab |
+| 用量与流水 | token 与积分流水（ledger 口径，R17）；token / 积分两个子 tab；token 表的模型榜带**缓存利用率**列（不变量 24） |
 | 费率 | 各渠道模型定价表（按渠道分组），渠道标签带余额角标、模型名点击复制（PR #69） |
 | 运行统计 | 实时统计（stats 口径，R43）：今日情况 / 平台概览 / 使用中接棒 / 最近临期 / 模型消耗 / 请求日志 / 异常账号 / 运行日志，30s 轮询 |
 
@@ -123,6 +128,7 @@ POST /api/login/glm_auto           # 智谱清言自动登录：拉起独立 pro
 GET  /api/login/glm_auto_status    # → {status: idle|pending|success|failed|cancelled, uid?, nickname?, error?}
 POST /api/login/glm_auto_cancel    # 取消自动登录并关闭浏览器
 POST /api/login/glm_token          # {refresh_token} → {uid} 智谱清言手工兜底（见 R22）
+POST /api/login/cline_key           # {api_key} → {uid,warning} Cline 粘贴官方 sk_ Key（见 R46；只调 /api-keys 验证，零 token 消耗；warning=同账号告警）
 POST /api/login/cancel
 POST /api/account/checkin          # {uid}
 POST /api/account/checkin_all
@@ -143,14 +149,14 @@ POST /api/config/proxies           # {proxies:{channel:url}} 单渠道上游代�
 POST /api/config/oczen_test        # {api_key} OpenCodeZen 凭证连通性测试
 GET  /api/fees                     # 渠道费率（本地缓存 + 按需刷新）
 POST /api/fees/refresh             # 异步刷新费率
-GET  /api/usage                    # 用量/积分流水聚合（R17，ledger 口径）
+GET  /api/usage                    # 用量/积分流水聚合（R17，ledger 口径；token 段含 cr/cr_cov/cr_reqs，不变量 24）
 GET  /api/stats                    # 运行统计快照（R43，stats 口径）
 GET  /api/stats/logs?limit=15      # 运行统计的最近请求日志行
 GET  /api/logs                     # 最近 300 行日志
 POST /api/quit                     # 退出程序
 ```
 
-## 5. 渠道（已实现 WorkBuddyCN + WorkBuddyAI 国际版 + TraeWork + QoderCN + QoderCOM 国际版 + 千问办公 + MonkeyCode + 小浣熊 + Loomy + 智谱清言 + OpenCodeZen 匿名；旧 Qoder 已下线）
+## 5. 渠道（已实现 WorkBuddyCN + WorkBuddyAI 国际版 + TraeWork + QoderCN + QoderCOM 国际版 + 千问办公 + MonkeyCode + 小浣熊 + Loomy + 智谱清言 + OpenCodeZen 匿名 + Cline；旧 Qoder 已下线）
 
 1. 新建 `internal/<channel>/` 包，实现 `provider.Upstream` 接口
 2. `internal/auth` 增加对应 `Load<Channel>Dir()`（文件名前缀 `<channel>-*.json`；
@@ -190,6 +196,30 @@ POST /api/quit                     # 退出程序
 > 按「无 refresh token」跳过，但每天仍空跑一次并记失败）。鉴权失败是 **HTTP 200 +
 > 业务码 `100002`**（不是 401），业务码判定必须排在状态码判定之前。
 > 接口结构整理：`xxhhlk/loomy2api`（MIT）。
+> **Cline（`cline/*`）**：**粘贴型渠道** —— 凭据是官方文档化的 `sk_` API Key
+> （入口：`app.cline.bot` → 注册账号 → `Account / API Keys` → `Create API Key`，
+> 形如 `sk_` + 64 hex，**只在创建时完整显示一次**；2026-10-12 用户订正，
+> 旧记「Settings → API Keys」有误）。
+> 一个 Cline 账号一把 Key；**Key 不过期、不轮换** ⇒ 无 `RefreshToken`、无保活、无签到，
+> 也没有 R26/R44 那种「同凭据多处使用互踢」的问题（见 R46）。
+> **模型面不做任何本地假设**（2026-10-12 简化）：绑死上游 `recommended-models` 的 `free[]`
+> 原样透传——ID 保留 `cline-free/*` 别名不改写（用户后台观察：免费入口是别名条目，
+> 厂商真实名会扣费；注意此为观察级证据，计价逐请求抽签）、无静态表、无本地配置、
+> 不拉 `/api/v1/models`（458 条 OpenRouter 镜像）。本地校验集 = 暴露集 = `free[]`，
+> 冷启动放行；上游抖动用已知集兑底。
+> **两个必须遵守的实现约束**：① 出站必带**非空 `X-CLIENT-TYPE`**，否则 `cline-free/*` 全量 403
+> 且**不报错**（值随意，缺失/空值才拒）；② `Classify` 必须从被压平成 500 的 body 里取**内层**状态码，
+> 并把 `limit_rpd`/`Daily limit reached`/`temporarily rate-limited` 归成**模型级**处置
+> （`ErrPassthrough` + 模型冷却），**绝不软化账号**（见 R47）。
+> **`max_tokens`**：客户端未给则**不传**（不传最稳），<64 抬到 64、>200000 压到 200000
+> ——实测 8 被上游拒、16 会造成 `empty response content`（推理吃光预算，流式同样中招）。
+> 上游**无余额/额度端点** ⇒ `UserResource` 恒 0（**不得返回 error**），面板显示「不适用」，
+> 实际花费来自逐请求 `usage.cost`。**不承诺价格**：`free` 前缀 / `is_byok` / `provider` 实测都不能
+> 当免费判据（同前缀有扣费、非 free 后缀反倒 cost=0，且同 ID 相邻两笔会漂移）。
+> 添加时只调 `GET /api/v1/api-keys` 验证（**零 token 消耗**），uid 取其 `apk-…` id；
+> 官方配额字段名是 `…UsageCostUSDPerUser`（按**账号**计）⇒ 同账号多把 Key 共享一份额度，须告警。
+> 依据与实测全表见 `docs/cline渠道接入计划.md` 与 `docs/cline2api线索项目评估.md`。
+
 > **OpenCodeZen（`oczen/*`，匿名免费）**：凭证固定字面量 `public`，无账号/无签到/无积分；
 > 免费档有三道闸门（规范 `ses_<12hex><14Base62>` 会话头 + `stream:true` 且 tools 含 `bash`/`read` +
 > OpenCode CLI 伪装头），缺一即 403 FreeTierError；面板固定一项「[OpenCodeZen] 匿名」、积分显示「不适用」，
@@ -282,6 +312,21 @@ POST /api/quit                     # 退出程序
       直到全部账号达 `claimed`/`already` 才算当日完成（上游 `ae3d42f` 修的就是漏领一天）。
       完成标记按「日期+时段」而非仅日期——本工具支持一天多时段（09:00/21:00），
       只按日期标记会让早间成功吞掉晚间时段。
+24. **缓存字段是「可选上报」，不得把「不提供」显示成『0%』**：上游 usage 里是否回缓存命中字段
+    因渠道而异（实测：WorkBuddy 系 `prompt_cache_hit_tokens`、Trae 系 `cache_read_input_tokens`、
+    其余 `prompt_tokens_details.cached_tokens`；小浣熊回**空对象**、清言/Loomy 整条流无 usage）。
+    判定集中在 `internal/server/cacheusage.go`，必须区分两种情形：
+    - 「字段存在但为 0」（如 `prompt_cache_hit_tokens:0`）= 上游明确的「本轮未命中」⇒ 显示 0%；
+    - 「字段不存在 / details 为空对象」= 上游不提供该维度 ⇒ 显示「—」，**绝不得显示 0%**。
+    落地细则：`UsageEntry.CRC` / `ModelStat.CRCov` / `TokenStats.CRCov` 为零即代表「无样本」；
+    利用率 = `CR ÷ CRCov` 的**加总口径**（未上报的请求整条不进分母，不稀释命中率）；
+    三个字段一律 `omitempty`，保证旧流水读出来就是「未上报」（不变量 5 的向后兼容落地）。
+    **分母不得做 `PT + cacheRead`**：实测 workbuddy 系 `hit+miss==prompt_tokens`、
+    trae 系 `total==prompt+completion` ⇒ 命中数是 prompt_tokens 的**子集**（与 Anthropic
+    官方口径相反）。副产品：利用率恒 ∈ [0,1]。回归测试 `internal/server/cacheusage_test.go`、
+    `internal/ledger/cache_test.go`、`internal/stats/cache_test.go`、`scripts/ui-static-check.mjs`。
+    **唯一会重建 usage 的渠道是 monkeycode**（只拼 pt/ct/total）⇒ 搬字段必须显式加，
+    否则上游给的缓存数据在网关内部就被丢掉（本项就是它被发现的原因）。
 
 ## 7. 平台能力差异表（internal/platform）
 
@@ -334,13 +379,42 @@ release note 从 `RELEASES.md` 截取对应版本段落（`# wild-work vX.Y.Z` �
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
+## 8.5 开发期上游取证（devdump）
+
+`internal/devdump` 把各渠道出站对话请求的**上游原始响应**落盘，供离线分析
+「上游到底回了哪些 usage 字段」（如缓存利用率所需的 `cached_tokens` /
+`cache_read_input_tokens` / `prompt_cache_hit_tokens`）。
+
+**两层开关（缺一不可）**：
+
+1. **编译期**：整包被构建标签切成两半——`-tags devdump` 编入真实实现
+   （`devdump_on.go`），无 tag 时替换为**常量桩**（`devdump_off.go`：`Wrap` 原样返回、
+   `Enabled()` 恒 false）。发布版产物中不存在任何 dump 代码（实测
+   `dist/wild-work.exe` 里 `WILDWORK_DUMP_DIR`/`dumpTransport` 字符串计数为 0）。
+2. **运行期**：仅当环境变量 `WILDWORK_DUMP_DIR` 非空才真正落盘。
+
+**接线点只有一个**：`cmd/wild-work/proxy.go` 的 `applyProxyToKind`（唯一对全部
+14 个渠道 client 统一改 Transport 的地方，启动与面板热更新两条路径都经此），
+故各渠道包**零改动**。文件落 `$WILDWORK_DUMP_DIR/<channel>/*.http`，
+头部带 `# usage=` 速览行（SSE 取**末帧**），非常量部分截断保留头尾。
+
+```bash
+export WILDWORK_DUMP_DIR="$PWD/temp/dump"
+go build -tags devdump -o dist/wild-work-devdump.exe ./cmd/wild-work
+./dist/wild-work-devdump.exe --no-tray              # 需先停掉常驻实例或改端口
+bash scripts/probe-dump.sh run                      # 逐渠道发一轮真实对话
+bash scripts/probe-dump.sh summarize                # 汇总各渠道 usage 字段
+```
+
+> ⚠️ 快照含 access token 等敏感头，仅限本机分析、不得外传。
+
 ## 9. 文档索引
 
 入库文档（`docs/` 白名单制下反选入版本控制）：
 
 - [README.md](README.md) — 用户文档
 - [DEVELOPMENT.md](DEVELOPMENT.md) — 开发者文档（面向 AI Agent）
-- [AGENTS.md](AGENTS.md) — 本文件：决议项（R1–R43）、架构选型、不变量
+- [AGENTS.md](AGENTS.md) — 本文件：决议项（R1–R49）、架构选型、不变量
 - [docs/三接口兼容改造备忘.md](docs/三接口兼容改造备忘.md) — 三接口（Chat/Responses/Anthropic）兼容层架构决策、实施记录、验证清单、已知限制
 - [docs/用量积分流水记账备忘.md](docs/用量积分流水记账备忘.md) — 双流水统计（token/积分）架构、差分算法、实测验证、已知限制（R17）
 

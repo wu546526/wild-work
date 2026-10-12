@@ -335,6 +335,8 @@ func (h *Handler) modelList() []map[string]any {
 // OpenAI 官方仅规定 id/object/created/owned_by，未定义能力字段；
 // 多模态能力按 OpenRouter / llama.cpp 通行的 architecture.input_modalities 透传。
 // 上游模型列表接口未返回能力信息时，按惯例回退为 ["text"]。
+// 思考档位（issue #96）：按 Buddy2api v2.1.11 口径透传 reasoning 对象，
+// 上游未声明档位时整个对象不出现（不编造；supports_reasoning 同理不输出）。
 func buildModelEntry(k provider.Kind, mi provider.ModelInfo) map[string]any {
 	id := k.String() + "/" + mi.ID
 	entry := map[string]any{"id": id, "object": "model", "created": 1753600000, "owned_by": k.String()}
@@ -347,6 +349,20 @@ func buildModelEntry(k provider.Kind, mi provider.ModelInfo) map[string]any {
 	entry["architecture"] = map[string]any{
 		"input_modalities": mi.InputModalities(),
 		"modality":         mi.Modality(),
+	}
+	if len(mi.ReasoningEfforts) > 0 || mi.DefaultReasoningEffort != "" {
+		reasoning := map[string]any{}
+		if len(mi.ReasoningEfforts) > 0 {
+			reasoning["supported_efforts"] = mi.ReasoningEfforts
+		}
+		if mi.DefaultReasoningEffort != "" {
+			reasoning["default_effort"] = mi.DefaultReasoningEffort
+		}
+		if mi.CanDisableThinking != nil {
+			reasoning["can_disable_thinking"] = *mi.CanDisableThinking
+		}
+		entry["reasoning"] = reasoning
+		entry["supports_reasoning"] = true
 	}
 	return entry
 }
@@ -609,12 +625,13 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		h.stickySuccess(rt)
 		if peek.Stream {
 			usage, serr := rt.Upstream.Stream(w, rc, clientModel)
+			cu := cacheUsageOf(usage) // 缓存命中（上游未上报时 reported=false，面板显示「—」）
 			// 记 token 流水（成功请求口径；usage 缺失记 0 token 仅计请求数）。
 			// 记账失败不干扰主流程——锦上添花功能。
 			if h.ledger != nil {
 				pt, ct, src := usageTokens(usage)
 				h.ledger.AppendUsage(ledger.UsageEntry{Ch: rt.Kind.String(), UID: acct.UID,
-					Model: stripChannel(clientModel), PT: pt, CT: ct, Src: src})
+					Model: stripChannel(clientModel), PT: pt, CT: ct, CR: cu.cached, CRC: cu.reported, Src: src})
 			}
 			// 运行统计：模型维度记账（有 usage 才计，对齐 sidecar 的 u.found 语义）。
 			// 吞吐仅在流式下有意义：genSec = 总耗时 − TTFB；引擎内对 ≤50ms 的样本只计 TTFB。
@@ -622,7 +639,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				pt, ct, _ := usageTokens(usage)
 				if pt > 0 || ct > 0 {
 					gen := time.Since(sw.start).Seconds() - float64(sw.ttfbMs)/1000
-					h.stats.AddUsage(clientModel, pt, ct, usageCredit(usage), sw.ttfbMs, gen, time.Now())
+					h.stats.AddUsage(clientModel, pt, ct, usageCredit(usage), sw.ttfbMs, gen, cu.cached, cu.reported, time.Now())
 					statRow.Tok = ct
 					if gen > 0 {
 						statRow.TokPerSec = float64(ct) / gen
@@ -686,8 +703,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if h.ledger != nil {
 			u, _ := resp["usage"].(map[string]any)
 			pt, ct, src := usageTokens(u)
+			cu := cacheUsageOf(u)
 			h.ledger.AppendUsage(ledger.UsageEntry{Ch: rt.Kind.String(), UID: acct.UID,
-				Model: stripChannel(clientModel), PT: pt, CT: ct, Src: src})
+				Model: stripChannel(clientModel), PT: pt, CT: ct, CR: cu.cached, CRC: cu.reported, Src: src})
 		}
 		writeJSON(w, http.StatusOK, resp)
 		// 运行统计：必须在写回之后——此刻 statWriter 才记到首字节，TTFB 为真值；
@@ -698,7 +716,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			pt, ct, _ := usageTokens(u)
 			if pt > 0 || ct > 0 {
 				gen := time.Since(sw.start).Seconds() - float64(sw.ttfbMs)/1000
-				h.stats.AddUsage(clientModel, pt, ct, usageCredit(u), sw.ttfbMs, gen, time.Now())
+				cu := cacheUsageOf(u)
+				h.stats.AddUsage(clientModel, pt, ct, usageCredit(u), sw.ttfbMs, gen, cu.cached, cu.reported, time.Now())
 				statRow.Tok = ct
 			}
 			statRow.Credit = usageCredit(u)
@@ -765,6 +784,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if noLoginChannel(rt.Kind) {
 			hint = "该渠道无需登录，稍后重试即可（若持续失败请查看日志）"
 		}
+		// 粘贴 Key 型渠道（cline）没有「重新登录」这个动作：Key 不过期也不轮换，
+		// 被禁用只会是「Key 无效/已被删除」，唯一补救是换一把有数 Key 粘进来。
+		// 照搬「需重新登录」会把用户引到一个不存在的入口（R41 同族的文案误导）。
+		if keyPasteChannel(rt.Kind) {
+			hint = fmt.Sprintf("请在面板粘贴一把有效的 %s API Key（sk_…，在 app.cline.bot → Account / API Keys 创建）", rt.Kind)
+		}
 		// 多数是限流冷却而非登录态问题：给出最早解冻时间，重登提示仅在无任何冷却时兜底。
 		if cooling > 0 && !earliest.IsZero() {
 			hint = fmt.Sprintf("最早约 %s 解冻（多为限流冷却，到点自动恢复；若长时间未恢复再检查登录态）", formatUnfreeze(earliest))
@@ -799,10 +824,15 @@ func formatUnfreeze(t time.Time) string {
 // 避免匿名通道（oczen）被误导去找一个不存在的登录按钮。
 func noLoginChannel(k provider.Kind) bool { return k == provider.Oczen }
 
+// keyPasteChannel 报告渠道凭据是否「由用户从官方站点自行创建后粘贴进来」（而非登录编排取得）。
+// 这类渠道的引导文案必须指向「粘贴新 Key」而不能说「重新登录」：
+// cline 的官方 API Key 不过期、不轮换，被禁用只会是 Key 本身无效/被删。
+func keyPasteChannel(k provider.Kind) bool { return k == provider.Cline }
+
 func (h *Handler) runtimeForModel(model string) (*Runtime, string, error) {
 	parts := strings.SplitN(strings.TrimSpace(model), "/", 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return nil, "", fmt.Errorf("model must use explicit prefix: workbuddy/<model> / workbuddyai/<model> / traework/<model> / qoder/<model> / qodercn/<model> / qodercom/<model> / qwenwork/<model> / glm/<model> / oczen/<model>")
+		return nil, "", fmt.Errorf("model must use explicit prefix: workbuddy/<model> / workbuddyai/<model> / traework/<model> / qoder/<model> / qodercn/<model> / qodercom/<model> / qwenwork/<model> / glm/<model> / cline/<model> / oczen/<model>")
 	}
 	kind := provider.Kind(parts[0])
 	rt := h.cfg.Runtimes[kind]
@@ -906,7 +936,7 @@ func rewriteModel(body []byte, model string) ([]byte, error) {
 	return json.Marshal(obj)
 }
 
-// normalizeToolTurnContent 把「content 为 null 或缺失」的工具轮消息补成空串。
+// normalizeToolTurnContent 把「content 为 null 或缺失」的 assistant / tool 消息补成空串。
 //
 // 上游（实测 qoder/deepseek-flash，2026-09-24）要求带 tool_calls 的 assistant
 // 消息必须携带**字符串** content，null 或字段缺失会让它整请求拒答，并且报一个
@@ -926,6 +956,14 @@ func rewriteModel(body []byte, model string) ([]byte, error) {
 //
 // 放宽到 tool 角色一并处理：工具返回空内容时客户端同样可能给 null，上游对工具
 // 轮是同一套校验。
+//
+// 2026-10-11 追加（traecode/SOLO 实测）：**普通 assistant 消息**（无 tool_calls）
+// content 缺失同样会被整请求拒答，错误是 SOLO 流内 event:error 的
+// `4001 the param is invalid`。成因是 CodeBuddy 客户端在「思考中途被打断」时，
+// 会把半截思考存成 `{"role":"assistant","reasoning":"…"}`（无 content、无
+// tool_calls）；此后该会话每轮重放都带上这条空壳，于是每发必拒（同「中毒进
+// 历史」）。重放对照坐实：原样 → 0.6s 即 4001；删掉该条或补 content:"" → 均
+// 正常出流。故 assistant 一律补空串，不再以 tool_calls 为前提。
 func normalizeToolTurnContent(obj map[string]any) {
 	msgs, _ := obj["messages"].([]any)
 	for _, raw := range msgs {
@@ -935,12 +973,7 @@ func normalizeToolTurnContent(obj map[string]any) {
 		}
 		role, _ := m["role"].(string)
 		switch role {
-		case "assistant":
-			// 只在真的带 tool_calls 时补：普通 assistant 消息 content=null 无证据会出问题。
-			if tc, ok := m["tool_calls"].([]any); !ok || len(tc) == 0 {
-				continue
-			}
-		case "tool":
+		case "assistant", "tool":
 		default:
 			continue
 		}
