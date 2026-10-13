@@ -22,3 +22,4 @@
 {"ts":"2026-10-13T13:13:43.214Z","type":"edit","agent":"OakYak","target":"/Users/wdl-ai/projects/wild-work/internal/traework/mirror_cache_read_test.go"}
 {"ts":"2026-10-13T13:14:01.140Z","type":"test","agent":"OakYak","preview":"passed"}
 {"ts":"2026-10-13T13:14:14.212Z","type":"test","agent":"OakYak","preview":"passed"}
+{"ts":"2026-10-13T13:16:21.367Z","type":"commit","agent":"OakYak","preview":"Merge origin/master (v2.7.1): 保留远端 #104 NormalizeUsageShape 权威实现，摘除本地 mirror 子集；排队心跳观测与防癫守卫共存"}
