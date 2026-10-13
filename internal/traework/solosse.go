@@ -213,7 +213,6 @@ func AggregateWithModel(r io.Reader, model string) (map[string]any, error) {
 				reasoning.WriteString(ev.Reasoning)
 				mergeToolCallJSON(toolCalls, &toolOrder, ev.ToolCalls)
 			case "token_usage":
-				mirrorCacheReadToOpenAI(ev.Usage)
 				usage = ev.Usage
 			case "done":
 				if ev.FinishReason != "" {
@@ -387,7 +386,11 @@ func streamOpts(w http.ResponseWriter, r io.Reader, onErr func(*SOLOStreamError)
 	var pendingUsage map[string]any
 	sawDone := false
 	st := &sseState{}
-<<<<<<< HEAD
+	// 思考链死循环守卫（发癫检测）：仅在全局启用时创建。命中即中断、不罚账号。
+	var guard *loopguard.Guard
+	if loopguard.Enabled() {
+		guard = loopguard.NewDefault()
+	}
 	// 排队心跳限频：首条 + 每 30s 一条，避免长时间拥塞时刷屏。
 	var lastQueueLog time.Time
 	queueFirst := true
@@ -401,12 +404,6 @@ func streamOpts(w http.ResponseWriter, r io.Reader, onErr func(*SOLOStreamError)
 			queueFirst = false
 			lastQueueLog = now
 		}
-=======
-	// 思考链死循环守卫（发癫检测）：仅在全局启用时创建。命中即中断、不罚账号。
-	var guard *loopguard.Guard
-	if loopguard.Enabled() {
-		guard = loopguard.NewDefault()
->>>>>>> origin/master
 	}
 	writeChunk := func(delta map[string]any, finish string) error {
 		chunk := map[string]any{
@@ -502,16 +499,13 @@ func streamOpts(w http.ResponseWriter, r io.Reader, onErr func(*SOLOStreamError)
 					}
 				}
 			case "token_usage":
-<<<<<<< HEAD
-				mirrorCacheReadToOpenAI(ev.Usage)
-=======
 				// 缓存计量归一化（issue #104）放在**捕获点**而非写出点：这样
 				// onUsage 回调、返回给调用方的 usage、以及「不含 done 的异常收尾」
 				// 三条路径都拿到 OpenAI 形状（trae 上游给的是 Anthropic 字段名）。
+				// （本地旧 mirrorCacheReadToOpenAI 是其子集，合并时摘除。）
 				if ev.Usage != nil {
 					provider.NormalizeUsageShape(ev.Usage)
 				}
->>>>>>> origin/master
 				pendingUsage = ev.Usage
 				if onUsage != nil && ev.Usage != nil {
 					onUsage(ev.Usage)
@@ -590,56 +584,4 @@ func streamOpts(w http.ResponseWriter, r io.Reader, onErr func(*SOLOStreamError)
 func jsonEscape(s string) string {
 	raw, _ := json.Marshal(s)
 	return string(raw)
-}
-
-// mirrorCacheReadToOpenAI 把 SOLO token_usage 里的 Anthropic 风格 cache_read_input_tokens
-// 镜像到 OpenAI 风格 prompt_tokens_details.cached_tokens（原字段保留不动）。
-// 背景（2026-10-13）：pi 的 openai-completions parseChunkUsage 只认
-// prompt_tokens_details.cached_tokens / prompt_cache_hit_tokens / cached_tokens，
-// 不认 cache_read_input_tokens → traecode 渠道族 cacheRead 恒 0，
-// 上游缓存命中（实测第二次同前缀请求 1472/1531）对客户端不可见，token 计费全额。
-// 镜像后 pi 与其它 OpenAI 口径客户端都能读到命中数；wild-work 面板取数
-// （cacheUsageOf 主字段 cache_read_input_tokens）不受影响。上游原文不改动语义：
-// cached_tokens 是 prompt_tokens 的子集（AGENTS.md cacheusage.go 语义 1）。
-// 幂等：已有 prompt_tokens_details.cached_tokens 或无 cache_read 时不动。
-func mirrorCacheReadToOpenAI(usage map[string]any) {
-	if usage == nil {
-		return
-	}
-	read, ok := presentNumUsage(usage, "cache_read_input_tokens")
-	if !ok {
-		return
-	}
-	details, ok := usage["prompt_tokens_details"].(map[string]any)
-	if ok {
-		if _, exists := details["cached_tokens"]; exists {
-			return // 已有，不覆盖
-		}
-		details["cached_tokens"] = float64(read)
-		return
-	}
-	usage["prompt_tokens_details"] = map[string]any{"cached_tokens": float64(read)}
-}
-
-// presentNumUsage 取 usage map 中键存在且可转数值的字段（int/float64/json.Number）。
-func presentNumUsage(usage map[string]any, key string) (int64, bool) {
-	v, ok := usage[key]
-	if !ok {
-		return 0, false
-	}
-	switch n := v.(type) {
-	case float64:
-		return int64(n), true
-	case int64:
-		return n, true
-	case int:
-		return int64(n), true
-	case json.Number:
-		i, err := n.Int64()
-		if err != nil {
-			return 0, false
-		}
-		return i, true
-	}
-	return 0, false
 }
