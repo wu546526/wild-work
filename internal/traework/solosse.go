@@ -212,6 +212,7 @@ func AggregateWithModel(r io.Reader, model string) (map[string]any, error) {
 				reasoning.WriteString(ev.Reasoning)
 				mergeToolCallJSON(toolCalls, &toolOrder, ev.ToolCalls)
 			case "token_usage":
+				mirrorCacheReadToOpenAI(ev.Usage)
 				usage = ev.Usage
 			case "done":
 				if ev.FinishReason != "" {
