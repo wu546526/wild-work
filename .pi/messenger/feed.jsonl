@@ -15,3 +15,4 @@
 {"ts":"2026-10-13T13:02:00.216Z","type":"join","agent":"OakOwl"}
 {"ts":"2026-10-13T13:02:03.531Z","type":"leave","agent":"OakOwl"}
 {"ts":"2026-10-13T13:02:03.652Z","type":"join","agent":"OakYak"}
+{"ts":"2026-10-13T13:09:41.898Z","type":"commit","agent":"OakYak","preview":"auto: feed.jsonl 合并前落盘"}

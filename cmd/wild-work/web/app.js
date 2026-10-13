@@ -135,7 +135,10 @@ function collectAllModels() {
     for (const m of ch.models || []) {
       const raw = m.model;
       const short = raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw;
-      const full = raw.includes("/") ? raw : (ch.channel ? `${ch.channel}/${raw}` : raw);
+      // 完整 ID 一律补渠道前缀（与 modelCellHtml / 服务端 buildModelEntry 口径一致）：
+      // 上游 ID 自带命名空间（如 cline 免费档 `cline-free/*`）时必须得 `cline/cline-free/*`
+      // 双层路径才能被 runtimeForModel 正确路由；仅当裸名已以渠道前缀开头时原样保留（防重复）。
+      const full = ch.channel && !raw.startsWith(`${ch.channel}/`) ? `${ch.channel}/${raw}` : raw;
       out.push({ ch: ch.channel, m, short, full });
     }
   }
@@ -825,8 +828,11 @@ function renderFees(fees) {
     const raw = m.model;
     // 短名：去掉渠道前缀（`xxx/name` -> `name`），展示在上行的模型名位置
     const short = raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw;
-    // 完整 ID：裸名补上渠道前缀；模型名本身已带前缀则原样用
-    const full = raw.includes("/") ? raw : (chPrefix ? `${chPrefix}/${raw}` : raw);
+    // 完整 ID 一律补渠道前缀：服务端 runtimeForModel 按第一个 "/" 拆渠道，
+    // 客户端必须给 `<渠道>/<上游ID>` 形态。上游 ID 自带命名空间（如 cline 免费档的
+    // `cline-free/*`）时得到 `cline/cline-free/*` 双层路径——这才是可用形态；
+    // 仅当裸名已以渠道前缀开头时原样保留（防重复）。
+    const full = chPrefix && !raw.startsWith(`${chPrefix}/`) ? `${chPrefix}/${raw}` : raw;
     const copyTip = `点击复制：${full}`;
     const line = `<div class="mline"><code class="fee-model-copy" data-mid="${esc(full)}" role="button" tabindex="0" title="${esc(modelTip(m))}\n${copyTip}">${esc(short)}</code>${ctxTag(m)}${effortTag(m)}${capIcons(m)}${noteCell(m)}</div>`;
     // 仅当完整ID != 短名时才显示可复制的完整 ID 行，避免裸名模型重复
@@ -1374,6 +1380,7 @@ function openSettings() {
   // 自动签到 + 开机自启 + 临期阈值
   $("chkAutostart").checked = !!state.autostart;
   $("selExpiring").value = String(state.expiring_days || 1);
+  $("chkLoopGuard").checked = state.loop_guard !== false; // 缺省（旧后端）按开启显示
   syncListenRisk(); // 按当前监听地址初始化警告条与必填星号
   $("settingsOverlay").classList.remove("hidden");
 }
@@ -1481,6 +1488,14 @@ async function saveSettings() {
   if (expDays !== (state.expiring_days || 1)) {
     try {
       await api("/api/config/expiring_days", { days: expDays });
+    } catch (e) { toast(e.message); return; }
+  }
+
+  // 4.5) 思考链防癫开关（独立端点即时生效）
+  const loopGuardOn = $("chkLoopGuard").checked;
+  if (loopGuardOn !== (state.loop_guard !== false)) {
+    try {
+      await api("/api/config/loop_guard", { on: loopGuardOn });
     } catch (e) { toast(e.message); return; }
   }
 
@@ -1740,6 +1755,32 @@ function bind() {
   $("aboutOverlay").onclick = (e) => { if (e.target === $("aboutOverlay")) closeAbout(); };
 }
 
+// ---------- 用量与流水面板（变量声明必须在 init 执行前——bindUsage() 在 init 顶部调用） ----------
+// usageDays 从 localStorage 恢复上次选择（今日/7日），刷新页面不重置回 7 日。
+// 存储键与 TOAST_SEEN_KEY 同族（usage-range-seen）；非法值回退默认 7。
+// ⚠️ 本段必须在 init() 之前执行：bindUsage() 在 init 顶部被调用并引用 usageDays，
+//    若声明滞后于 init（IIFE 立即执行），let 处于暂时性死区（TDZ）会抛
+//    ReferenceError 中断整个 init —— 实测表现：账号卡片/费率表全空白、
+//    控制台报 "Cannot access 'usageDays' before initialization"。
+const USAGE_DAYS_KEY = "usage-range-seen";
+const USAGE_DAYS_VALID = [1, 7];
+let usageDays = 7;
+try {
+  const v = parseInt(localStorage.getItem(USAGE_DAYS_KEY) || "", 10);
+  if (USAGE_DAYS_VALID.includes(v)) usageDays = v;
+} catch (e) { /* localStorage 不可用时保持默认 */ }
+// persistUsageDays 落盘当前区间（不可用存储时静默失败，不阻塞功能）。
+function persistUsageDays() {
+  try { localStorage.setItem(USAGE_DAYS_KEY, String(usageDays)); } catch (e) { /* 忽略 */ }
+}
+let usageChart = null;    // token 折线图（echarts 实例）
+let creditChart = null;   // 积分消耗折线图（echarts 实例）
+let recentAll = [];       // 全量最近流水（分页源，时间升序）
+let recentPage = 0;
+let lastNames = {};       // 最近一次渲染的 uid→昵称表（翻页时复用）
+const RECENT_PAGE_SIZE = 20;
+const MODEL_TOP_N = 20;   // 模型榜只保留前 N 名
+
 // ---------- 初始化 ----------
 (async function init() {
   bind();
@@ -1760,16 +1801,6 @@ function bind() {
   loadAppLog();
   setInterval(loadAppLog, APPLOG_POLL_MS);
 })();
-
-// ---------- 用量与流水面板 ----------
-let usageDays = 7;
-let usageChart = null;    // token 折线图（echarts 实例）
-let creditChart = null;   // 积分消耗折线图（echarts 实例）
-let recentAll = [];       // 全量最近流水（分页源，时间升序）
-let recentPage = 0;
-let lastNames = {};       // 最近一次渲染的 uid→昵称表（翻页时复用）
-const RECENT_PAGE_SIZE = 20;
-const MODEL_TOP_N = 20;   // 模型榜只保留前 N 名
 
 function fmtCredits(n) {
   if (n == null) return "-";
@@ -1831,6 +1862,7 @@ function renderUsage(st) {
   $("ucSpend").textContent = fmtCredits(st.credit.spend);
   $("ucEarn").textContent = fmtCredits(st.credit.earn);
   renderUsageCacheCard(st.token || {});
+  syncUsageRangeActive(); // 高亮始终跟随 usageDays（含异步返回路径）
 
   renderModelTable(st.token.by_model || [], usageDays);
   renderCreditTab(st.credit || {});
@@ -1838,9 +1870,17 @@ function renderUsage(st) {
   renderCreditChart(st.credit || {});
 }
 
+// syncUsageRangeActive 把「今日/7日」按钮高亮同步为当前 usageDays。
+// 单一入口：初始化、点击切换、异步返回都走它，避免三处 toggle 竞态
+// （此前点击后 loadUsage 异步返回时高亮被回写错误的 bug）。
+function syncUsageRangeActive() {
+  $("usageRange").querySelectorAll(".seg-btn").forEach((x) =>
+    x.classList.toggle("active", parseInt(x.dataset.days, 10) === usageDays));
+}
+
 function renderModelTable(rows, days) {
   const tb = $("tblModels").querySelector("tbody");
-  if (!rows.length) { tb.innerHTML = `<tr><td colspan="6" class="empty-cell">暂无数据（流水自本功能上线后开始记录）</td></tr>`; return; }
+  if (!rows.length) { tb.innerHTML = `<tr><td colspan="7" class="empty-cell">暂无数据（流水自本功能上线后开始记录）</td></tr>`; return; }
   const top = rows.slice(0, MODEL_TOP_N); // 前 20 名，已按 token 降序
   tb.innerHTML = top.map((r) => {
     const avg = days > 1 ? Math.round((r.pt + r.ct) / days) : (r.pt + r.ct);
@@ -1848,7 +1888,7 @@ function renderModelTable(rows, days) {
       <td>${esc(r.model)}</td><td><span class="badge ${chClass(r.channel)}">${esc(chLabel(r.channel))}</span></td>
       <td class="num">${fmtCredits(r.requests)}</td><td class="num">${fmtTokensFull(r.pt + r.ct)}</td>
       <td class="num">${fmtTokensFull(avg)}</td>
-      <td class="num">${cacheCell(r)}</td></tr>`;
+      <td class="num">${cacheCell(r)}</td><td class="num">${perfCellFor(r.channel, r.model)}</td></tr>`;
   }).join("");
 }
 
@@ -1963,7 +2003,7 @@ function fmtDay(ts) {
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-// 主面板 tab 切换（账号管理 / 用量与流水 / 运行统计）
+// 主面板 tab 切换（账号管理 / 用量与流水 / 运行统计 / 模型列表和费率）
 function bindMainTabs() {
   document.querySelectorAll(".main-tabs .mtab").forEach((b) => {
     b.onclick = () => {
@@ -1971,6 +2011,7 @@ function bindMainTabs() {
       $("mtabAccounts").classList.toggle("hidden", b.dataset.mtab !== "accounts");
       $("mtabUsage").classList.toggle("hidden", b.dataset.mtab !== "usage");
       $("mtabStats").classList.toggle("hidden", b.dataset.mtab !== "stats");
+      $("mtabFees").classList.toggle("hidden", b.dataset.mtab !== "fees");
       // 切换主 tab 强制收起积分明细浮窗，避免残留浮在其他页签上
       closeCreditDetail();
       if (b.dataset.mtab === "usage") {
@@ -1994,10 +2035,12 @@ function bindUsage() {
   $("usageRange").querySelectorAll(".seg-btn").forEach((b) => {
     b.onclick = () => {
       usageDays = parseInt(b.dataset.days, 10);
-      $("usageRange").querySelectorAll(".seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+      persistUsageDays(); // 记住选择，刷新不重置
+      syncUsageRangeActive(); // 单一入口同步高亮
       loadUsage();
     };
   });
+  syncUsageRangeActive(); // 初始高亮按恢复的 usageDays（localStorage 命中「今日」不显示 7日 高亮）
   document.querySelectorAll(".tabs .tab").forEach((b) => {
     b.onclick = () => {
       document.querySelectorAll(".tabs .tab").forEach((x) => x.classList.toggle("active", x === b));
@@ -2090,6 +2133,33 @@ function stTkItem(label, val) {
   return `<span class="st-tk-item">${label} <span class="st-tk-val">${val}</span></span>`;
 }
 
+// perfLookup 运行统计引擎的「模型 → 速度」索引（key = "channel/model"）。
+// 速度数据只存在于 stats 引擎内存（ledger 只扫文件、无速度字段），
+// 用量 tab 展示平均速度时按此表匹配；键形与 stats 的 models[].model 一致。
+let perfLookup = {};
+
+// perfCellFor 按 "channel/model" 取速度单元格；无样本显示「—」（与运行统计同款三态）。
+function perfCellFor(channel, model) {
+  const m = perfLookup[channel + "/" + model];
+  if (!m) return `<span class="muted" title="该模型暂无成功请求的速度样本">—</span>`;
+  const tps = Number(m.avg_tok_per_sec) || 0;
+  const ttfb = Number(m.avg_ttfb_ms) || 0;
+  const parts = [];
+  if (tps > 0) parts.push(fmtPct(tps) + " tok/s");
+  if (ttfb > 0) parts.push(fmtCredits(ttfb) + "ms");
+  if (!parts.length) return `<span class="muted" title="无速度样本">—</span>`;
+  return `<span title="样本 ${fmtCredits(m.perf_samples)} 次成功请求">${parts.join(" · ")}</span>`;
+}
+
+// buildPerfLookup 用 stats 快照的 models[] 建索引（30s 轮询时刷新）。
+function buildPerfLookup(models) {
+  const lk = {};
+  for (const m of models || []) {
+    if (m && m.model) lk[m.model] = m;
+  }
+  perfLookup = lk;
+}
+
 function renderStats(s) {
   const tu = s.token_usage || {};
   // 汇总横条：作废/今日到期仅 >0 时出现（避免每天多条 0 值噪音）
@@ -2116,6 +2186,7 @@ function renderStats(s) {
   renderRotation(s.rotation || []);
   renderExpiry(s.expiry || []);
   renderModels(s.models || []);
+  buildPerfLookup(s.models || []); // 用量 tab 的速度列数据源（同源同频刷新）
   handleToasts(s.toasts || []);
 }
 
