@@ -455,7 +455,7 @@ body {
 .cfg-heading { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 10px; }
 .lbl.wide { width: 90px; flex-shrink: 0; white-space: nowrap; }
 
-/* 渠道代理行 */
+/* 配置行列表（备用上游通道 / 模型降级链共用） */
 .proxy-list { display: flex; flex-direction: column; gap: 6px; }
 .proxy-row { margin-bottom: 0; }
 .proxy-row .input { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
@@ -1071,3 +1071,8 @@ body {
 /* 缓存利用率单元格（用量与流水 / 运行统计）：三态渲染见 app.js 的 cacheCell。
    有样本 → 等宽数字便于纵向比对；无样本 → 沿用 .muted 的「—」低对比显示。 */
 .cache-pct { font-variant-numeric: tabular-nums; }
+
+/* ---------- 降级记录（运行统计区块）：进行中事件高亮 + 实时计时 ---------- */
+.st-fbs tr.fb-active { background: #fffbeb; }
+.st-fbs .fb-live { color: var(--warn); font-weight: 600; white-space: nowrap; }
+.st-fbs .fb-arrow { color: var(--muted, #94a3b8); text-align: center; padding: 0 6px; }

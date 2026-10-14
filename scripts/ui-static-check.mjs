@@ -99,13 +99,13 @@ const patched =
     // 溢出场景：另 12 个 qwen* 模型，与 qodercn/qwen3.8-flash 合并共 13 条命中 > 上限 12
     { channel: "loomy", models: Array.from({ length: 12 }, (_, i) =>
       ({ model: `qwen-bulk-${i}`, priced: true, rate: 0.1, free: false, has_context: false })) },
-    // 上游 ID 自带命名空间的渠道（cline 免费档）：完整 ID 必须得双层路径
-    // `cline/cline-free/*`（服务端 runtimeForModel 按第一个 "/" 拆渠道）
+    // 上游 ID 自带命名空间的渠道（cline 免费档）：完整 ID 取服务端给的 id
+    // （= 上游 ID 原样 `cline-free/*`，不再拼 `cline/`；决议 R59）
     { channel: "cline", models: [
-      { model: "cline-free/mimo-v2.6-flash", priced: true, rate: 0, free: true, has_context: true, context_window: 1000000 },
+      { model: "cline-free/mimo-v2.6-flash", id: "cline-free/mimo-v2.6-flash", priced: true, rate: 0, free: true, has_context: true, context_window: 1000000 },
     ] },
   ] }) + ";"
-  + "\n; globalThis.__T = { renderAccounts, renderSummary, loadStats, renderStats, renderPlatformTable, renderRotation, renderExpiry, renderModels, renderLogs, renderAbnormal, renderAppLog, handleToasts, renderModelSearch, collectAllModels, cacheCell, renderUsageCacheCard, renderModelTable, renderUsage, renderFees };";
+  + "\n; globalThis.__T = { renderAccounts, renderSummary, loadStats, renderStats, renderPlatformTable, renderRotation, renderExpiry, renderModels, renderLogs, renderAbnormal, renderFallbacks, renderAppLog, handleToasts, renderModelSearch, collectAllModels, cacheCell, renderUsageCacheCard, renderModelTable, renderUsage, renderFees };";
 
 new Function("document", "window", "localStorage", "fetch", "location", "navigator", patched)(
   document,
@@ -147,10 +147,10 @@ check("汇总含合计", sum.includes("合计"));
 // 假缓存共 17 个模型：qodercn 2 + workbuddy 2 + loomy 12 + cline 1（含 13 个 qwen* 用于溢出断言）
 check("collectAllModels 展平全渠道 17 个模型", T.collectAllModels().length === 17, `实际 ${T.collectAllModels().length}`);
 check("collectAllModels 完整 ID = 渠道/裸名", T.collectAllModels()[0].full === "qodercn/qwen3.8-flash");
-// 上游 ID 自带命名空间（cline-free/*）时完整 ID 必须补渠道前缀得双层路径，
-// 否则复制出来的 `cline-free/*` 会被服务端当成渠道名 → provider "cline-free" is not configured
-check("上游命名空间 ID 也补渠道前缀（cline/cline-free/*）",
-  T.collectAllModels().some((x) => x.full === "cline/cline-free/mimo-v2.6-flash"),
+// 上游 ID 自带命名空间（cline-free/*）时完整 ID = 上游 ID 原样（服务端 m.id 同源），
+// 不再拼 `cline/`（R59）；旧的 cline/cline-free/* 仍可路由（兼容断言在 Go 侧）
+check("上游命名空间 ID 直通上游前缀（cline-free/*）",
+  T.collectAllModels().some((x) => x.full === "cline-free/mimo-v2.6-flash"),
   JSON.stringify(T.collectAllModels().filter((x) => x.ch === "cline")));
 T.renderModelSearch("glm");
 let msHtml = document.getElementById("modelSearchList").innerHTML;
@@ -181,18 +181,19 @@ T.renderFees({ channels: [
       supports_reasoning: true, reasoning_efforts: ["low", "high", "max"], default_reasoning_effort: "high" },
     { model: "qwen3.8-flash", priced: true, rate: 0.3, free: false, has_context: true, context_window: 180000, supports_reasoning: false },
   ] },
-  // 上游 ID 自带命名空间（cline 免费档）：费率表的「完整 ID」行必须补渠道前缀
+  // 上游 ID 自带命名空间（cline 免费档）：完整 ID = 上游 ID 原样
   { channel: "cline", models: [
-    { model: "cline-free/mimo-v2.6-flash", priced: true, rate: 0, free: true, has_context: true, context_window: 1000000 },
+    { model: "cline-free/mimo-v2.6-flash", id: "cline-free/mimo-v2.6-flash", priced: true, rate: 0, free: true, has_context: true, context_window: 1000000 },
   ] },
 ] });
 const feesHtml = document.getElementById("feesBox").innerHTML;
 check("费率表档位小字标出现（[low·high·max]）", feesHtml.includes("effort-tag") && feesHtml.includes("[low·high·max]"), feesHtml.slice(0, 200));
 check("档位 title 含默认档与调档提示", feesHtml.includes("默认 high") && feesHtml.includes("reasoning_effort"));
 check("无档位声明的模型不显示档位标", (feesHtml.match(/effort-tag/g) || []).length === 1);
-// 完整 ID 双层路径（PR #102）：上游命名空间 ID 必须补渠道前缀，否则复制出去不可用
-check("费率表上游命名空间 ID 补渠道前缀（cline/cline-free/*）",
-  feesHtml.includes('data-mid="cline/cline-free/mimo-v2.6-flash"'), feesHtml.slice(0, 300));
+// 完整 ID（R59）：上游命名空间 ID 直接透传（服务端 m.id 同源），复制出去即可用
+// （旧的 cline/cline-free/* 仍被服务端路由兼容，但对外只广告新形态）
+check("费率表上游命名空间 ID 直通（cline-free/*）",
+  feesHtml.includes('data-mid="cline-free/mimo-v2.6-flash"'), feesHtml.slice(0, 300));
 
 // ---- 场景 2.75：模型查找面板无档位声明时不显示档位 ----
 T.renderModelSearch("deepseek");
@@ -409,7 +410,11 @@ for (const [label, re] of uniq) {
     ["cline 在渠道名/样式表里登记", /cline: "Cline"/.test(raw) && /cline: "cline"/.test(raw)],
     ["cline 归入无签到渠道", /NO_EXPLICIT_CHECKIN[^)]*"cline"/.test(raw)],
     ["cline 无余额概念→积分显示不适用", /NO_CREDITS[^)]*"cline"/.test(raw)],
-    ["cline 可配上游代理", /PROXY_CHANNELS[^)]*"cline"/.test(raw)],
+    ["备用上游通道入口在位（单一输入 + 生效位回显 + 保存走 /api/config/proxy）",
+      html.includes('id="backupProxyInput"') && html.includes('id="backupProxyState"')
+        && raw.includes('"/api/config/proxy"') && raw.includes("backup_proxy_active")],
+    ["旧「每渠道代理」输入表已清除（R57：不再有 PROXY_CHANNELS / proxyList）",
+      !raw.includes("PROXY_CHANNELS") && !html.includes('id="proxyList"') && !raw.includes("/api/config/proxies")],
     ["style.css 有 cline 渠道色", css.includes(".badge.cline") && css.includes(".btn.primary.alt.cline")],
   ];
   for (const [label, pass] of need) {
@@ -450,12 +455,40 @@ for (const [label, re] of uniq) {
     // 由 internal/cline 的单测锁住（TestFetchModelsAppliesMeasuredCaps），此处只管前端文案。
     ["添加窗口含实测参数表且标注仅供参考",
       /免费模型参数（本工具实测验证值，仅供参考）/.test(html) && /仅作参考/.test(html)],
-    ["添加窗口说明 muse 需配渠道代理（地区限制）", /地区限制/.test(html) && /渠道上游代理/.test(html)],
+    ["添加窗口说明 muse 靠备用上游通道解地区限制",
+      /地区限制/.test(html) && /备用上游通道/.test(html)],
     ["顶栏 1fr 下界解除（minmax(0,1fr)）", /\.top-info \{[^}]*grid-template-columns: minmax\(0, 1fr\)/.test(css)],
     ["账号卡片允许收缩（minmax(0,1fr)）", /\.acct-grid \{ grid-template-columns: minmax\(0, 1fr\); \}/.test(css)],
     ["费率表窄屏隐藏第 3/4 列（4 列布局手机必溢出）", /\.fees table th:nth-child\(n\+3\)[\s\S]*?display: none/.test(css)],
     ["运行统计宽表给横向滚动容器", /#mtabStats \.st-plat,\s*\n\s*#mtabStats \.st-ex-scroll,\s*\n\s*#mtabStats \.st-ab-scroll,\s*\n\s*#mtabStats \.st-scroll \{ max-width: 100%; overflow-x: auto; \}/.test(css)],
     ["触控目标仅在粗指针设备放大（桌面鼠标不吃）", /@media \(hover: none\) and \(pointer: coarse\)/.test(css)],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+
+// ---- 模型降级链（PR #106）：面板接线 + 降级记录渲染 ----
+// 与 R34/R41 同族：「后端有端点、面板没接线」不报错不崩溃，只表现为
+// 配不了降级链 / 配了不生效，故把接线与渲染一并锁死。
+{
+  const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  T.renderFallbacks([
+    { from: "workbuddyai/deepseek-v4.1-flash", to: "workbuddy/glm-5.2", at: "09:12:03", at_unix: 1760000000, active: true },
+    { from: "oczen/big-pickle", to: "workbuddy/glm-free", at: "08:01:00", at_unix: 1759990000, recovered: "08:05:12", dur_sec: 252, active: false },
+  ]);
+  const fbHtml = nodes["stFbs"].innerHTML;
+  const need = [
+    ["设置弹层有降级链编辑区", html.includes('id="fbList"') && html.includes('id="fbFromInput"') && html.includes('id="fbToInput"')],
+    ["app.js 接线添加/保存按钮", raw.includes('$("btnFbAdd").onclick') && raw.includes('$("btnFbSave").onclick')],
+    ["app.js 调 POST /api/config/model_fallback", raw.includes('"/api/config/model_fallback"')],
+    ["openSettings 从 state.model_fallback 初始化编辑态", /fbRules = JSON\.parse\(JSON\.stringify\(state\.model_fallback \|\| \[\]\)\)/.test(raw)],
+    ["运行统计有降级记录区块且 loadStats 渲染它", html.includes('id="stFbBlock"') && raw.includes("renderFallbacks(s.fallbacks")],
+    ["进行中事件渲染「降级中」+ 实时计时锚点 data-fb-epoch", fbHtml.includes("降级中") && fbHtml.includes('data-fb-epoch="1760000000"')],
+    ["已恢复事件渲染恢复时刻与持续时长", fbHtml.includes("08:05:12") && fbHtml.includes("4 分 12 秒")],
+    ["原/备胎模型与箭头均在行内", fbHtml.includes("workbuddyai/deepseek-v4.1-flash") && fbHtml.includes("→")],
+    ["空事件常显占位说明（不整块隐藏）", (T.renderFallbacks([]), nodes["stFbs"].innerHTML.includes("暂无降级记录"))],
   ];
   for (const [label, pass] of need) {
     console.log(`  ${pass ? "✅" : "❌"} ${label}`);

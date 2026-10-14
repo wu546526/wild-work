@@ -135,10 +135,10 @@ function collectAllModels() {
     for (const m of ch.models || []) {
       const raw = m.model;
       const short = raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw;
-      // 完整 ID 一律补渠道前缀（与 modelCellHtml / 服务端 buildModelEntry 口径一致）：
-      // 上游 ID 自带命名空间（如 cline 免费档 `cline-free/*`）时必须得 `cline/cline-free/*`
-      // 双层路径才能被 runtimeForModel 正确路由；仅当裸名已以渠道前缀开头时原样保留（防重复）。
-      const full = ch.channel && !raw.startsWith(`${ch.channel}/`) ? `${ch.channel}/${raw}` : raw;
+      // 完整 ID 一律取服务端给的 m.id（与 /v1/models、provider.PublicModelID 同源）；
+      // 缺字段时退回旧拼接规则（兼容旧后端缓存）：上游 ID 自带命名空间（cline-free/*）
+      // 的渠道由服务端直接透传上游 ID，不再补 `<渠道>/` 前缀（R59）。
+      const full = m.id || (ch.channel && !raw.startsWith(`${ch.channel}/`) ? `${ch.channel}/${raw}` : raw);
       out.push({ ch: ch.channel, m, short, full });
     }
   }
@@ -635,7 +635,7 @@ function renderAccounts() {
     // 问号图标：hover 展示 oczen 通道说明（免费反代范围/私有 Key/代理三项）。
     // 放在锁头左侧；用独立的 help 样式（正常亮度 + help 光标），不可点击但 tooltip 可用。
     // title 内换行用 &#10;（HTML 属性实体），字面 \n 会被部分浏览器吞掉导致无 tooltip。
-    const oczenHelp = `<span class="icon-op help" title="关于 OpenCodeZen 通道：&#10;1. 本工具仅反代其免费模型（绕过官方客户端限制）；付费账号可直接使用官方端点，无需经此通道&#10;2. 在 OpenCodeZen 获取的 API-Key 可在设置中配置，避免匿名账号共享限额超限&#10;3. 配置代理后可使用有地域限制的模型，可用性取决于上游通道">?</span>`;
+    const oczenHelp = `<span class="icon-op help" title="关于 OpenCodeZen 通道：&#10;1. 本工具仅反代其免费模型（绕过官方客户端限制）；付费账号可直接使用官方端点，无需经此通道&#10;2. 在 OpenCodeZen 获取的 API-Key 可在设置中配置，避免匿名账号共享限额超限&#10;3. 地域受限的免费模型（如 muse-spark 系）会经「备用上游通道」自动重发（设置里配置代理地址；未配置则原文透传 403）">?</span>`;
     const ops = noCredits
       ? `${oczenHelp}<span class="icon-op off" title="固定账号，不可停用/删除" onclick="return false">🔒</span>`
       : `${checkinBtn}
@@ -828,11 +828,10 @@ function renderFees(fees) {
     const raw = m.model;
     // 短名：去掉渠道前缀（`xxx/name` -> `name`），展示在上行的模型名位置
     const short = raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw;
-    // 完整 ID 一律补渠道前缀：服务端 runtimeForModel 按第一个 "/" 拆渠道，
-    // 客户端必须给 `<渠道>/<上游ID>` 形态。上游 ID 自带命名空间（如 cline 免费档的
-    // `cline-free/*`）时得到 `cline/cline-free/*` 双层路径——这才是可用形态；
-    // 仅当裸名已以渠道前缀开头时原样保留（防重复）。
-    const full = chPrefix && !raw.startsWith(`${chPrefix}/`) ? `${chPrefix}/${raw}` : raw;
+    // 完整 ID 取服务端给的 m.id（同 /v1/models 口径）：普通渠道是 `<渠道>/<模型>`；
+    // 上游 ID 自带命名空间的渠道（cline-free/*）直接透传上游 ID（R59）。
+    // 缺字段时退回旧拼接（兼容旧后端）：仅当裸名已以渠道前缀开头时原样保留（防重复）。
+    const full = m.id || (chPrefix && !raw.startsWith(`${chPrefix}/`) ? `${chPrefix}/${raw}` : raw);
     const copyTip = `点击复制：${full}`;
     const line = `<div class="mline"><code class="fee-model-copy" data-mid="${esc(full)}" role="button" tabindex="0" title="${esc(modelTip(m))}\n${copyTip}">${esc(short)}</code>${ctxTag(m)}${effortTag(m)}${capIcons(m)}${noteCell(m)}</div>`;
     // 仅当完整ID != 短名时才显示可复制的完整 ID 行，避免裸名模型重复
@@ -1298,21 +1297,65 @@ async function toggleAutostart() {
   } catch (e) { toast(e.message); loadState(); }
 }
 
-// ---------- 设置弹层（统一配置：监听/API-Key/签到/自启/模型路由/渠道代理） ----------
-// PROXY_CHANNELS 渠道上游代理列表（顺序与面板渠道序一致；旧 qoder 已下线不提供代理配置）。
-const PROXY_CHANNELS = ["oczen", "workbuddy", "workbuddyai", "qodercn", "qodercom", "traework", "qwenwork", "glm", "cline", "monkeycode", "raccoon", "loomy"];
-const PROXY_HINT = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", cline: "Cline", oczen: "OpenCodeZen" };
+// ---------- 模型降级链（设置弹层：主模型全冷时按链顶备胎，不粘滞自动切回） ----------
+// fbRules 编辑态副本（openSettings 时从 state.model_fallback 深拷贝；保存成功后由 loadState 刷新）
+let fbRules = [];
 
-// renderProxyList 按当前 state.proxies 渲染每渠道一个输入行。
-function renderProxyList() {
-  const proxies = state.proxies || {};
-  $("proxyList").innerHTML = PROXY_CHANNELS.map((ch) => {
-    const val = proxies[ch] || "";
-    return `<div class="row proxy-row">
-      <label class="lbl wide" title="${esc(PROXY_HINT[ch] || ch)}">${esc(PROXY_HINT[ch] || ch)}</label>
-      <input class="input grow proxy-input" data-ch="${ch}" value="${esc(val)}" spellcheck="false" placeholder="如 socks5://127.0.0.1:1080（留空直连）">
+// renderFbList 渲染降级链编辑区：每条规则一行（主模型 → 备胎1 ×… ＋输入 ＋ | 🗑）。
+// 交互全部事件委托在 #fbList 上（data-del-rule / data-del-to / data-add-to）。
+function renderFbList() {
+  const rows = fbRules.map((r, i) => {
+    const tos = r.to.map((t, j) =>
+      `<span class="fb-to" style="display:inline-flex;align-items:center;gap:2px;background:var(--card,#f5f5f5);border:1px solid var(--line,#ddd);border-radius:10px;padding:1px 7px;margin:0 3px;font-family:ui-monospace,monospace;font-size:12px">${esc(t)}<a data-del-to="${i}:${j}" title="移除该备胎" style="cursor:pointer;color:var(--danger);margin-left:3px">×</a></span>`
+    ).join("");
+    return `<div class="row proxy-row" style="align-items:flex-start">
+      <span class="lbl wide" style="max-width:260px;overflow-wrap:anywhere;font-family:ui-monospace,monospace" title="${esc(r.from)}">${esc(r.from)}</span>
+      <span style="margin:0 4px">→</span>
+      <span style="flex:1;overflow-wrap:anywhere">${tos || "（无备胎）"}</span>
+      <input class="input fb-to-add" data-add-idx="${i}" style="width:170px" spellcheck="false" placeholder="＋备胎 ID（回车添加）">
+      <button class="icon-btn" data-add-to="${i}" title="把左侧备胎追加到该规则末尾">＋</button>
+      <button class="icon-btn" data-del-rule="${i}" title="删除整条规则">🗑</button>
     </div>`;
   }).join("");
+  $("fbList").innerHTML = rows || `<div class="hint">（暂无规则——主模型全冷时将直接返回 503 提示）</div>`;
+  $("fbErr").textContent = "";
+}
+
+// parseModelList 解析备胎输入：逗号/空格/换行分隔多个 channel/model，本地形态校验。
+function parseModelList(raw) {
+  const out = [];
+  for (const p of String(raw || "").split(/[,，\s]+/)) {
+    const t = p.trim();
+    if (!t) continue;
+    if (!/^[^/]+\/.+/.test(t)) return [null, `备胎模型 ${t} 需为 channel/model 形式（如 workbuddyai/glm-5.2）`];
+    out.push(t);
+  }
+  return [out, ""];
+}
+
+async function saveModelFallback() {
+  try {
+    await api("/api/config/model_fallback", { rules: fbRules });
+    toast("降级链已保存（热生效）");
+    $("fbErr").textContent = "";
+    loadState();
+  } catch (e) { $("fbErr").textContent = e.message; }
+}
+
+// ---------- 设置弹层（统一配置：监听/API-Key/签到/自启/模型路由/备用上游通道） ----------
+// renderBackupProxy 回显全局备用上游通道（单一地址，空 = 关闭）。
+// 定位是**备份链路**而不是全局代理：不参与常规请求，仅渠道命中「上游地区拒绝」
+// 时在同一次请求内自动取用（决议 R57），故文案里不说「走代理」而说「重发」。
+function renderBackupProxy() {
+  const inp = $("backupProxyInput");
+  inp.value = state.backup_proxy || "";
+  inp.placeholder = "如 socks5://127.0.0.1:1080 或 http://127.0.0.1:7890（留空 = 关闭）";
+  // 生效位：后端同时回 backup_proxy（配置）与 backup_proxy_active（运行时已装载）。
+  // 两者不等 = 配置写了但进程内未生效（地址不合法/启动失败），必须让用户看见。
+  const s = $("backupProxyState");
+  s.textContent = !state.backup_proxy ? ""
+    : (state.backup_proxy_active ? "已生效" : "未生效（地址无效或启动失败）");
+  s.style.color = state.backup_proxy && !state.backup_proxy_active ? "var(--danger)" : "var(--muted)";
   $("proxyErr").textContent = "";
 }
 
@@ -1373,10 +1416,14 @@ function openSettings() {
   $("mapEditor").classList.add("hidden");
   $("mapErr").textContent = "";
   renderMapPresets(channels);
-  // 渠道代理 + oczen 自定义 key
-  renderProxyList();
+  // 备用上游通道 + oczen 自定义 key
+  renderBackupProxy();
   $("oczenKeyInput").value = state.oczen_api_key || ""; // 回显脱敏值；未改动则原样回传，后端按脱敏值识别为「未变」
   $("oczenKeyInput").dataset.touched = "";
+  // 模型降级链
+  fbRules = JSON.parse(JSON.stringify(state.model_fallback || []));
+  renderFbList();
+  $("fbFromInput").value = ""; $("fbToInput").value = "";
   // 自动签到 + 开机自启 + 临期阈值
   $("chkAutostart").checked = !!state.autostart;
   $("selExpiring").value = String(state.expiring_days || 1);
@@ -1389,22 +1436,18 @@ function closeSettings() {
   $("settingsOverlay").classList.add("hidden");
 }
 
-// validateProxies 收集代理输入并做本地形态校验，返回 {proxies, err}。
-function validateProxies() {
-  const proxies = {};
-  for (const inp of document.querySelectorAll(".proxy-input")) {
-    const ch = inp.dataset.ch;
-    const v = inp.value.trim();
-    if (!v) continue;
-    let u;
-    try { u = new URL(v); } catch { return [null, `渠道 ${ch} 代理地址无效：${v}`]; }
-    if (!["http:", "https:", "socks5:"].includes(u.protocol)) {
-      return [null, `渠道 ${ch} 代理协议不支持（仅 http/https/socks5）：${v}`];
-    }
-    if (!u.hostname) return [null, `渠道 ${ch} 代理缺少主机名：${v}`];
-    proxies[ch] = v;
+// validateBackupProxy 校验备用上游通道地址，返回 [url, err]（空串合法 = 关闭）。
+// 判据与后端 backuplink.Parse 同源：仅 http/https/socks5，且必须有主机名。
+function validateBackupProxy() {
+  const v = $("backupProxyInput").value.trim();
+  if (!v) return ["", ""];
+  let u;
+  try { u = new URL(v); } catch { return [null, `备用代理地址无效：${v}`]; }
+  if (!["http:", "https:", "socks5:"].includes(u.protocol)) {
+    return [null, `备用代理协议不支持（仅 http/https/socks5）：${v}`];
   }
-  return [proxies, ""];
+  if (!u.hostname) return [null, `备用代理缺少主机名：${v}`];
+  return [v, ""];
 }
 
 // testOczenKey 「测试」按钮：用输入框当前的候选 key（含脱敏值/空）调后端实测。
@@ -1455,10 +1498,10 @@ async function saveSettings() {
     } catch (e) { toast(e.message); closeSettings(); showLogin("管理密码已变更，请重新登录"); return; }
   }
 
-  // 2) 代理（先本地校验，失败阻断保存）+ oczen key（仅在用户改动过时提交，避免把脱敏回显值存回）
-  const [proxies, perr] = validateProxies();
+  // 2) 备用上游通道（先本地校验，失败阻断保存）+ oczen key（仅在用户改动过时提交，避免把脱敏回显值存回）
+  const [proxy, perr] = validateBackupProxy();
   if (perr) { $("proxyErr").textContent = perr; toast(perr); return; }
-  const body = { proxies };
+  const body = { proxy };
   const kIn = $("oczenKeyInput");
   if (kIn.dataset.touched === "1") {
     let k = kIn.value.trim();
@@ -1467,7 +1510,7 @@ async function saveSettings() {
     if (k !== undefined) body.oczen_api_key = k; // undefined 时不携带字段 = 不改动；空串 = 清除回匿名
   }
   try {
-    await api("/api/config/proxies", body);
+    await api("/api/config/proxy", body);
   } catch (e) { toast(e.message); return; }
 
   // 3) 模型映射：优先读编辑器；编辑器从未展开过则用原值（保证「只改监听/渠道不碰映射」）
@@ -1732,6 +1775,56 @@ function bind() {
   // oczen key 用户改动标记：避免把脱敏回显值误存回
   $("oczenKeyInput").addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
   $("btnOczenTest").onclick = testOczenKey;
+
+  // 模型降级链：添加规则 / 保存 / 列表内事件委托（删规则、删备胎、追加备胎、回车添加）
+  $("btnFbAdd").onclick = () => {
+    const from = $("fbFromInput").value.trim();
+    if (!/^[^/]+\/.+/.test(from)) { $("fbErr").textContent = "主模型需为 channel/model 形式（如 workbuddyai/deepseek-v4.1-flash）"; return; }
+    if (fbRules.some((r) => r.from === from)) { $("fbErr").textContent = `主模型 ${from} 已有规则（每个主模型只允许一条）`; return; }
+    const [tos, err] = parseModelList($("fbToInput").value);
+    if (err) { $("fbErr").textContent = err; return; }
+    if (tos.length === 0) { $("fbErr").textContent = "至少填一个备胎模型"; return; }
+    fbRules.push({ from, to: tos });
+    $("fbFromInput").value = ""; $("fbToInput").value = "";
+    renderFbList();
+  };
+  $("fbToInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btnFbAdd").onclick(); });
+  $("btnFbSave").onclick = saveModelFallback;
+  $("fbList").addEventListener("click", async (e) => {
+    const addBtn = e.target.closest("[data-add-to]");
+    if (addBtn) {
+      const i = +addBtn.dataset.addTo;
+      const inp = document.querySelector(`.fb-to-add[data-add-idx="${i}"]`);
+      const [tos, err] = parseModelList(inp && inp.value);
+      if (err) { $("fbErr").textContent = err; return; }
+      if (tos.length === 0) { $("fbErr").textContent = "先在输入框填备胎 ID 再点 ＋"; return; }
+      fbRules[i].to.push(...tos.filter((t) => t !== fbRules[i].from && !fbRules[i].to.includes(t)));
+      renderFbList();
+      return;
+    }
+    const delTo = e.target.closest("[data-del-to]");
+    if (delTo) {
+      const [i, j] = delTo.dataset.delTo.split(":").map(Number);
+      fbRules[i].to.splice(j, 1);
+      renderFbList();
+      return;
+    }
+    const delRule = e.target.closest("[data-del-rule]");
+    if (delRule) {
+      fbRules.splice(+delRule.dataset.delRule, 1);
+      renderFbList();
+    }
+  });
+  // 行内备胎输入框回车 = 追加到该规则（事件委托 keydown）
+  $("fbList").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !e.target.classList.contains("fb-to-add")) return;
+    const i = +e.target.dataset.addIdx;
+    const [tos, err] = parseModelList(e.target.value);
+    if (err) { $("fbErr").textContent = err; return; }
+    if (tos.length === 0) return;
+    fbRules[i].to.push(...tos.filter((t) => t !== fbRules[i].from && !fbRules[i].to.includes(t)));
+    renderFbList();
+  });
 
   // 点击弹层空白处关闭
   $("settingsOverlay").onclick = (e) => { if (e.target === $("settingsOverlay")) closeSettings(); };
@@ -2105,6 +2198,7 @@ async function loadStats() {
     ]);
     renderStats(s);
     renderAbnormal(s.abnormal || []);
+    renderFallbacks(s.fallbacks || []);
     if (lg) renderLogs(lg.rows || []);
     stMarkUpdated();
   } catch (e) {
@@ -2351,6 +2445,47 @@ function renderLogs(rows) {
   }
   $("stLogs").innerHTML = rows.length ? h : `<tr><td class="st-empty">暂无请求</td></tr>`;
 }
+
+// ---------- 降级记录（主模型全冷切备胎的事件流；无事件整块隐藏） ----------
+// fmtFbDur 秒数 → 紧凑文案（"42 秒" / "3 分 12 秒" / "1 时 02 分"）
+function fmtFbDur(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  if (sec < 60) return sec + " 秒";
+  const m = Math.floor(sec / 60), s = sec % 60;
+  if (m < 60) return m + " 分 " + s + " 秒";
+  return Math.floor(m / 60) + " 时 " + String(m % 60).padStart(2, "0") + " 分";
+}
+
+function renderFallbacks(evs) {
+  const block = $("stFbBlock");
+  block.hidden = false; // 常显：让用户随时知道有这个区块；无事件显示占位行
+  const $t = $("stFbs");
+  if (!evs.length) {
+    $t.innerHTML = `<tr><td class="st-empty">暂无降级记录——主模型全冷切备胎时这里会出现事件（降级/恢复时刻与持续时长）</td></tr>`;
+    return;
+  }
+  let h = `<tr><th>#</th><th>降级时间</th><th>原模型</th><th></th><th>备胎</th><th>恢复</th><th>持续</th></tr>`;
+  evs.forEach((e, i) => {
+    h += `<tr class="${e.active ? "fb-active" : ""}">` +
+      `<td>${i + 1}</td>` +
+      `<td class="st-mono">${esc(e.at)}</td>` +
+      `<td class="st-mono" title="${esc(e.from)}">${esc(e.from)}</td>` +
+      `<td class="fb-arrow">→</td>` +
+      `<td class="st-mono" title="${esc(e.to)}">${esc(e.to)}</td>` +
+      (e.active
+        ? `<td><span class="fb-live">● 降级中</span></td><td><span class="fb-live" data-fb-epoch="${e.at_unix}"></span></td>`
+        : `<td class="st-mono">${esc(e.recovered || "—")}</td><td>${fmtFbDur(e.dur_sec)}</td>`) +
+      `</tr>`;
+  });
+  $("stFbs").innerHTML = h;
+}
+
+// 进行中事件的「持续」每秒重算（只改文本不重渲染；元素不存在时空转，开销可忽略）
+setInterval(() => {
+  document.querySelectorAll("[data-fb-epoch]").forEach((el) => {
+    el.textContent = "已 " + fmtFbDur((Date.now() - Number(el.dataset.fbEpoch) * 1000) / 1000);
+  });
+}, 1000);
 
 // 异常账号（三级：disabled 已停用 / cool 整号冷却 / err 错误累计；无异常整块隐藏）
 const ABNORMAL_META = {
