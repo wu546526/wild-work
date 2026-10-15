@@ -10,6 +10,8 @@
 - 禁止改：`legacy-wails` 分支；RELEASES.md 只能末尾追加。
 
 ## 关键不变量索引（正文见完整版 §6，此处为一句话版）
+
+**已定决议项（R1-R41）正文：`docs/decisions-20261016.md`（活文档，新拍板追加于此）。**
 0. 每次代码变更后必须本地重建 `dist/wild-work.exe`（CI 不产出该文件）
 1. PrepareBody 四改写勿动 ｜ 2. 日志/面板零 token ｜ 3. auth 嵌套格式一致
 4. config.listen 兼容新旧格式 ｜ 5. state-*.json 只增不减字段 ｜ 6. 托盘回调 goroutine 化
