@@ -1293,6 +1293,15 @@ WorkBuddy 每日签到包落在「明日到期」的资源 key 上且提前一�
 
 ---
 
+### UI 打磨（PR #121，R66 延续）
+
+- **上下文/输出支持 k、M 单位**：配置可写 `"1M"`、`"64k"`、`128k` 或纯数字，面板表格按 `1M`/`64k` 展示。
+- **补齐「工具」能力**：模型可声明 `supports_tools`（缺省 = 支持），`/v1/models` 如实下发。
+- **紧凑单行布局**：模型表格固定列宽对齐、➕ 图标按钮、任一输入框回车即可添加。
+- **合并期修复三条**：① 字符串形态模型（`["m"]`，最常用简写）的 `SupportsTools` 原会落成 `false`，
+  `/v1/models` 静默不带 `supports_tools`；② 显式 `"supports_tools": false` 因 `bool`+`omitempty` 落盘即丢
+  （读回变 true）；③ 单位串写错（如 `"1OO"`）原先静默落 0，现改为报错指出渠道与字段。
+
 ## 🐛 修复清单（对照 issue）
 
 | Issue | 问题 | 状态 |
@@ -1895,3 +1904,341 @@ Cline 上游免费池的 ID 自带命名空间（`cline-free/*`），此前对�
 |--------|------|
 | [@bertchiangchiang](https://github.com/bertchiangchiang) | #106 模型降级链、#107 模型元数据注释修正、#108 traework 元数据解析、#109 Kimi 系 `$ref` 消毒、#112 降级链启动载入、#113 402 纳入降级触发、#114 workbuddyai 6004 软限流 |
 | [@LFDCC](https://github.com/LFDCC) | #110 OpenCodeZen 免费档会话头 descending 编码（修 issue #111 的 403） |
+
+---
+
+# wild-work v2.7.3 — 自定义渠道接入 + 小浣熊签到 + 思考强度注入
+
+> 发布主题：**自定义 OpenAI 兼容渠道**（在面板直接接入任意第三方 OpenAI 兼容 API，
+> 用 `渠道标识/模型名` 统一访问并纳入用量流水与运行统计）、**小浣熊 setting_info 签到**
+> （触发每日积分的惰性落账，不用再手动开网页）、**思考强度档位注入**（客户端未传
+> `reasoning_effort` 时按面板配置的「模型 → 档位」映射注入，与 R49 互补），
+> 以及 **面板「测试」按钮与真实对话同源**（直连被地区拒时同样自动改走备用通道，并如实回传实际出口）。
+>
+> 本次为 v2.7.2 之后的小版本，含 **4 个社区 PR**（#118 [@ezjbc](https://github.com/ezjbc)；
+> #119/#120/#121 [@jianzhangg](https://github.com/jianzhangg)）。三个新渠道/能力 PR 的
+> 合并期共修 **9 条缺陷**（含一处会打死进程的并发 map 读写、一处设置弹层打不开的悬空 DOM 引用），
+> 详见下文各自章节。
+
+---
+
+## 🎚 思考强度档位注入（R63，PR #118）
+
+客户端**没传** `reasoning_effort` 时，可按面板配置的模型档位自动补上；客户端**显式传了**的
+（任意值，含 `null`）一律不覆盖。这是 R49「透出上游声明的档位」的互补能力：前者解决
+「告诉客户端有哪些档位」，本条解决「客户端没指定时用哪个」。
+
+- **配置**：`config.reasoning_efforts`（键 = `channel/model` 全路径，或 `*` 全局默认）。
+  设置弹层新增「思考强度」区：全局默认行 + 模型档位映射列表（可增删）+ 档位输入框
+  （建议 `none/low/medium/high/max`，也可自由输入）。保存走
+  `POST /api/config/reasoning_efforts`，**保存即热生效**（无需重启）。
+- **注入三态（哑管道）**：
+  1. 请求体顶层**已有** `reasoning_effort` 键 → 一律不碰；
+  2. 未带且**精确命中**模型 ID → 注入配置档位；
+  3. 精确未命中 → 回退 `*` 全局默认；两者皆无 → 不注入（由上游用模型默认档）。
+- **零配置零开销**：未配置映射时，注入路径首行即短路 —— 不发日志、不改 body。
+- **失败不中断**：注入失败（body 非 JSON 对象等）仅记日志，原 body 照发，绝不因此让请求失败。
+- **如实披露**：`none` 档在 WorkBuddy 上游疑似回落默认档（哑管道照实注入、不做纠正）；
+  **TraeWork 渠道协议无 reasoning 注入点，对该渠道配置的档位注入无害但无效**（面板提示已写明）。
+
+## 🔌 面板「测试」按钮与真实对话同源（R64，issue #117）
+
+用户反馈：配了备用代理，面板 OC Zen「测试」仍 403，代理日志零访问记录，上游看到的仍是真实地区。
+
+根因不是备用通道失效，而是**测试路径从未经过改道编排**——`TestKey` 原先直接走 `c.HTTP`
+直连，配了代理也不会改道；看到 403 时用户无从判断「代理没生效」还是「上游本来就不给这个出口用」。
+
+- **测试改走同一条编排**：`oczen.TestKey` 现与 `ChatStream` 共用 `backuplink.Replay`
+  （含地区限制学习路由），直连被地区拒时同请求内自动改走备用通道。
+- **如实回传实际出口**：`via_backup` 字段告诉面板答复来自「直连」还是「备用通道」，
+  面板提示相应展示；403 且走直连时给出可行动提示。
+- **日志不再误导**：单账号分支的错误日志补上上游原文 `body=`，文案改为说明**为何**不冷却
+  （无号可轮换），不再对与账号无关的 403（如免费档形态校验）断言「所以这不是账号问题」。
+
+## 📝 文档与决议整合
+
+- AGENTS.md 新增 **R63（思考强度注入）**、**R64（探针与真实请求同源）**，并补全
+  **R46（Cline 只认官方 `sk_` Key，不接受 WorkOS refreshToken 号池）** 的裁定说明。
+
+## 🐻 小浣熊签到（R65，PR #119）
+
+小浣熊**没有**独立的签到/领取端点，但每日 300 积分是**惰性**落账的：名义记账在当天 00:00，
+实际要等账号当天第一次访问**工作台业务接口**才入账（网页端文案「当天登录后有效期延长至 7 天」）。
+
+- **实质动作** = 调一次 `office/v3/setting_info`（网页端打开工作台首页时本来就会调的接口，
+  故 ≈ 替用户打开一次网页，不是跨端伪装）。实测接口矩阵：对话/只读余额/`auth/v1` 均**不触发**。
+- **结果判据**用 `point_grant_popups`（本次发放的直接回执）而非余额差分——同期可能有对话扣费抵消。
+  幂等已实测：重复调用不再发放，故非空 popups ⇔ 本次刚触发新发放。
+- **接线补齐**：`rcSch` 从「空签到时间」改为全局签到时间 + 补 `SetCheckinObserver`/`SetRefreshObserver`
+  （此前**从未设置**，不设则面板与运行统计都读不到结果，属 R34 家族的静默失效）；
+  手动签到按钮开放（`noExplicitCheckin` 移除 raccoon）、登录与导入两条路径都补首次签到。
+
+## 🔌 自定义 OpenAI 兼容渠道（R66，PR #120）
+
+可在面板直接接入任意第三方 OpenAI 兼容 API（官方 StepFun、本地 CLIProxy、DeepSeek 等），
+用 `渠道标识/模型名` 统一访问，并纳入用量流水与运行统计（含 TTFB、请求日志）。
+
+- **配置**：`config.custom_channels[]`（`name`/`base_url`/`api_key`/`models`/`enabled`），
+  设置弹层可视化增删改 + 连通性测试，保存即热生效（无需重启）。
+- **模型面不做假设**：用户配什么 `/v1/models` 就返回什么，**不向上游拉取、不推测**；
+  上下文/思考档位/多模态能力均由用户填写并如实透出。
+- 单账号 + `NoCooldownOnServerError`（R16/R24 哲学）；流式与非流式分流（R35）。
+
+**合并期修复的五条缺陷**（均有代码证据，非推断）：
+
+1. **`a.runtimes` 并发读写会在保存时打死进程**——本 PR 引入该表的**首个 post-init 写**，
+   而 9 处读点（含 30s 后台统计喂入与 `/api/state`）全程不加锁 ⇒ 与保存重叠即
+   `fatal error: concurrent map read and map write`（不可 recover）。已加 `runtimesMu` +
+   快照读，回归测试反向验证（去掉锁 5/5 崩溃）。
+2. **compat syncer 捕获启动快照会丢新渠道**——「先加自定义渠道、之后单独改模型映射并保存」
+   会把路由白名单重置回启动态，`/v1/responses` 与 `/v1/messages` 报 unknown channel。
+   已抽出可变共享态 `channelList`，两条 syncer 共读。
+3. **自定义渠道名可与内建同名**——会导致 server/app 两层指向不同 Runtime（面板操作打到自定义池、
+   对话走内建渠道）。已加 `provider.BuiltinKinds()` 校验，直接拒绝。
+4. **「费率表展示自定义渠道」原为假承诺**——费率表只遍历静态渠道表，自定义渠道永不出现。
+   已改为把未登记的渠道追加到末尾。
+5. **`/api/state` 明文回传上游 `api_key`**——已改为脱敏回显（保留 `…` 供识别「未改动」），
+   面板未改动时提交脱敏值 = 不修改（后端按渠道名找回真实密钥，避免把密钥覆盖成废值）。
+
+## 🐛 修复清单
+
+| Issue/PR | 问题 | 状态 |
+|---|---|---|
+| PR #118 | 客户端未传 `reasoning_effort` 时无法按面板配置注入档位 | ✅ 本版新增（思考强度注入） |
+| PR #119 | 小浣熊每日积分要手动开网页才到账 | ✅ 本版新增（setting_info 签到，R65） |
+| PR #120 | 无法接入第三方 OpenAI 兼容渠道 | ✅ 本版新增（自定义渠道，R66，合并期修 5 处缺陷） |
+| PR #121 | #120 的 UI 打磨未进 master | ✅ 本版新增（k/M 单位、工具能力、紧凑布局；合并期修 3 处缺陷） |
+| — | 合并 #120 后设置弹层打不开（悬空引用已废弃节点） | ✅ 本版修复（+ 通用悬空 DOM 引用静态检查） |
+| #117 | 配了备用代理，面板「测试」仍 403 且无从判断代理是否生效 | ✅ 本版修复（测试同源 + 出口回传 + 日志澄清） |
+| — | 单账号渠道错误日志写死「不罚账号」，掩盖真实原因 | ✅ 本版修复（补上游原文 + 说明为何不冷却） |
+| #98 | TraeWork 授权回调停在 `127.0.0.1:18080`，回面板无响应 | ⏸ 暂缓（登录编排层，另作评估） |
+
+## 🙏 致谢
+
+| 贡献者 | 内容 |
+|--------|------|
+| [@ezjbc](https://github.com/ezjbc) | #118 思考强度档位注入（含面板可视化编辑与热更新） |
+| [@jianzhangg](https://github.com/jianzhangg) | #119 小浣熊 setting_info 签到、#120 自定义 OpenAI 兼容渠道、#121 自定义渠道 UI 打磨 |
+
+---
+
+# wild-work v2.8.0 — 新增华为云果办 OfficeAce 渠道 + WorkBuddyAI 渠道校验修复 + 小浣熊迁站适配 + 跨渠道降级 + 面板易用性
+
+> 发布主题：**新增第十四条渠道（华为云果办 OfficeAce）+ 上游改版/风控适配 + 四处「静默失效」修复**。
+> 新增 **OfficeAce（`officeace/*`，华为云 AgentArts 模型网关）**——支持本机客户端导入与自助
+> OAuth 登录两条添加路径、积分/签到、临时凭据自动续期；**修国际版 workbuddyai 全模型
+> `400 code=11-128` 不可用**（上游新增渠道校验，点名缺 `X-Conversation-ID`）；小浣熊登录
+> 跟进上游迁站（入口与凭据 cookie 名都变了，旧实现已完全失效）；启动时监听失败不再静默留在后台
+> 当僵尸实例；模型降级链在「整渠道全灭」时也能跨渠道顶上；另修一处会让
+> **管理面板登录层不可见**的 HTML 结构缺陷；设置面板补上模型查找入口、模型查找结果不再截断、
+> 思考强度行的模型 ID 不再被截断。
+>
+> 本次为 v2.7.3 之后的功能版本（跳过未发布的 v2.7.4 编号，把该轮修复一并归入），含
+> **8 个社区 PR**（#124/#126 [@xxhhlk](https://github.com/xxhhlk)；#127/#130/#131/#132 [@ezjbc](https://github.com/ezjbc)；
+> #122 [@zkj123](https://github.com/zkj123)；#128 [@fmdxx1991](https://github.com/fmdxx1991)；
+> #135 [@jianzhangg](https://github.com/jianzhangg)）
+> 与 3 个 issue（#125 [@sept13-yu](https://github.com/sept13-yu)；#117 [@fmdxx1991](https://github.com/fmdxx1991)；
+> #133 [@danshui93](https://github.com/danshui93)）。
+> **合并期额外修出 7 条跨切面缺陷**（小浣熊 JWT uid 提取漏改两处、降级文案与死代码、
+> oczen 匿名车道与伪装头、OfficeAce 的 error 帧误报/非流式吞错/Extra map 竞态/导入丢 refresh_token），详见下文。
+>
+> **⚠️ 本版于当日重发**：初版 v2.8.0 发布后 1 小时，国际版上游开始按账号灰度拦截
+> **缺 `X-Conversation-ID` 的对话请求**（`400 code=11-128`），workbuddyai 全模型不可用；
+> 修复（PR #135）合并后本 tag 重指向新提交并重新构建全部产物。已下载初版的用户请重新下载。
+
+---
+
+## 🎉 新渠道：华为云果办 OfficeAce（`officeace/*`，PR #122，[@zkj123](https://github.com/zkj123)）
+
+把**华为云果办**（AgentArts 模型网关，本身 OpenAI 兼容）聚合进本工具，可多账号池化调度、
+统一记流水与运行统计。协议参考开源项目 [Q-shuang-dot/officeace2api](https://github.com/Q-shuang-dot/officeace2api)（MIT）。
+
+- **对话**：`officeace/<model>` 路由；流式/非流式（恒以 `stream:true` 打上游，非流式本地聚合）；
+  推理模型自适应补足 `max_tokens` 预算（思维链吃光预算会让正文为空），`glm-5.3` 系自动剥离
+  其不认的 `thinking` 参数、且**保留 `stream_options.include_usage`**（否则该模型 token 流水恒 0）。
+- **账号来源（两路）**：① 面板「从客户端导入」读本机已登录的 OfficeAce 桌面端文件
+  （`models.json` + 加密档案，后者经 DPAPI/AES-256-GCM 解密取临时 AK/SK，仅 Windows）；
+  ② 面板「浏览器登录」走自助 OAuth（华为云授权码 + PKCE + DPoP，跨平台，无需桌面端）。
+- **积分/签到**：控制面 V4/V11 华为签名查询套餐与奖励积分；每日签到走 `bonus/claim`。
+- **续期**：`refresh_token` 一次性轮换（单账号单飞 + 死名单防重放），落盘持久化。
+- **模型列表**：`/v1/models` 以华为网关动态目录为准；拉取失败回退内置静态表。
+- **能力字段口径（R49）**：上游目录只返回模型 id、无任何能力声明，故 `SupportsTools` /
+  `SupportsReasoning` 一律**不编造**（保持未知）；思考档位面同样不编造。
+- **已知限制（如实披露）**：合并时**无真实华为账号端到端实盘验证**——首次真实登录/续期/签到
+  如遇上游字段与预期不符，需按实际响应微调；DPAPI 解密仅 Windows 生效，其它平台若不走自助登录
+  则积分/签到降级（对话不受影响，网关 Basic 凭据不过期）。
+
+## 🛡 WorkBuddyAI 对话补会话头族，修上游渠道校验（R71，PR #135，issue #133）
+
+2026-10-16 上午起，**国际版 workbuddyai 全模型**恒返回
+`400 code=11-128 "conversation id missing"`，响应体里明写「这次调用没通过渠道校验，
+可能不是官方客户端发出的」；**国内版 workbuddy 同时刻完全正常**。上游按账号灰度推进
+（生产池实测约 22% 账号先中招），故表现为「同一时刻有人能用、有人全挂」。
+
+- **根因**：上游国际版新增渠道校验，校验对象是**请求头里的会话头族**（实测只在 body 里
+  加 `conversationId` **无效**）。本仓 `chatHeaders` 此前已带
+  `X-Conversation-Request-ID` / `-Message-ID` / `X-Request-ID` / `X-Root-Request-ID` 四件，
+  **唯独缺 `X-Conversation-ID`** —— 恰是上游点名的那个字段。
+- **修法**：补 `X-Conversation-ID`（随机 UUIDv4、带连字符，每次请求现生成），
+  既有四件头保持原貌不动。**不改 body**（实测无效），**不碰国内版**（上游无此校验）。
+- **证据**：三个独立项目交叉验证 —— ardeyouxipianyi/workbuddy2api-hub#380（对官方客户端
+  5.8.4 静态解包 + mitmproxy 抓包约 350 条核验会话头族形态）、CangShui/workbuddy-gateway#20
+  的 A/B 实验（同凭据同 body 直连，缺会话头族恒 400、带齐恒 200）、ithtelab/workbuddy-manager#193
+  （生产池补头后逐号全绿）。
+- **本仓独立复现与验证**：三账号直连上游做消元矩阵 —— 被封账号「无头 / 只补
+  `X-Conversation-ID` / 只带原四件头」三种形态**全部 400**，**五件齐全才 200**；
+  未封账号任何形态均 200。端到端跑 master 与修复版两份二进制：master 对 `deepseek-v4.1-flash`
+  / `glm-5.3` 恒 400，修复版对 `deepseek-v4.1-flash` / `glm-5.3` / `kimi-k3` 均正常出流。
+- **顺带实证的两条**（PR 描述未覆盖，已记入 R71）：① 上游校验的是**头族齐全**而非单点，
+  只补 `X-Conversation-ID` 仍被拒；② `X-Conversation-ID` 的**取值形态不被校验** ——
+  UUIDv4、32 位 hex、甚至裸串 `xyz` 都通过，重复使用同一 id 也稳定 200，故「每请求现生成」
+  与「稳定派生」在功能上等价。
+- **已知限制**：上游为抽样/灰度校验，补头后短期不再出现不等于绝对修好（可能还有其他校验维度）；
+  若后续仍偶发 11-128，需抓失败样本重新定位。
+
+## 🦝 小浣熊登录跟进上游迁站（R67，PR #124）
+
+上游把小浣熊登录从 `office.xiaohuanxiong.com` 迁到 `xiaohuanxiong.com`，改用独立 `/login`
+页，并**改了凭据 cookie 名**。旧实现两处失效，表现为**面板弹出的登录窗口登录成功后一直跳回
+登录页，接口随后报 429**，5 分钟超时后连访客凭据都读不到。
+
+- **入口修正**：旧入口 `…/home?loginModal=true` 在新版前端会陷入
+  `/work/home?loginModal=true ↔ /login?redirect_url=…loginModal=true` 的**重定向死循环**
+  （cookie 永远写不进来）。改为直接开 `/login?product_code=work&redirect_url=…%2Fwork%2Fhome`，
+  **不带 `loginModal`**。
+- **凭据 cookie 改名**：登录态凭据从 `raccoon_refresh_token` 变为 `xhx_token`（新版标准 OIDC JWT，
+  ≈30 天）。旧名在**访客态仍会下发**且能成功调 refresh —— 监听旧名会一打开就抓到访客凭据、
+  落盘成假账号（R28 那个坑，现在必现）。
+- **判据放宽**：新版 JWT 无 `owner_type`，原判据会恒判访客 ⇒ 永不捕获。改为
+  「`xhx_token` 出现即登录，仅上游**显式**声明 `visitors` 才拒绝」。
+
+## 🚪 启动时监听失败必须终止进程（R68，PR #126）
+
+第二次双击启动没有任何「端口已被占用」提示：托盘图标照常出现、面板也能打开——打开的是
+**第一个实例**，用户以为多开成功。根因不在 socket 层，而在启动时只把 `listen` 失败写进日志
+就继续往下跑：11 个调度器与托盘全部照常启动，第二个进程在后台**重复签到**，并与第一个实例
+**共享同一数据目录**，刷新出的 token 互相覆盖。
+
+- 改用启动层已有的 `fatal()`（写日志 + 系统提示框 + `os.Exit(1)`），与「配置加载失败」
+  「对外暴露但缺管理密码」两条 `fatal` 同一口径；位置在托盘创建与调度器启动之前，
+  不会留下幽灵托盘图标。
+- `--autostart` 同样适用：自启时端口被占也必须让用户知道，静默退出只是把「静默假活」
+  换成「静默真死」，问题一样不可见。
+
+## 🔀 整渠道全灭时跨渠道模型降级（R54 扩展，PR #127）
+
+R54 的降级链在生产里**只救了一半**：主模型所在渠道被 pool 的「多模型接连限流升级整号冷却」
+打成整渠道全灭后，请求直接 503——链上的跨渠道备胎（raccoon/loomy/workbuddy）**从未被尝试**。
+
+- 删掉 `pickModelFallback` 里「本渠道无健康账号就提前返回」的分支：「模型全冷」与
+  「整渠道全灭」两种形态**共用同一条降级链**；链路里落在同渠道的备胎会被
+  `modelHasCapacity` 自然跳过，故必然落到真正可用的跨渠道备胎上。
+- **不改**：`X-Model-Fallback` 头 / `body.model` 回填 / 恢复探针语义 / 未配置规则时零探测。
+  「无备胎可用」时仍回到原 `no_healthy_account` 503 路径。
+- 面板文案同步覆盖两种触发形态（不再只说「模型全冷」）。
+
+## 🖥 管理面板登录层不可见（issue #125）
+
+开启 `admin_password` 后，管理面板能打开壳子，却**看不到登录弹层**、点按钮无反应。
+根因是 `index.html` 里「思考强度」区块**少了一个闭合 `</div>`**，导致 `settingsOverlay`
+提前吞掉其后的 5 个弹层（含 `adminLoginOverlay`）——DOM 上登录层虽已去掉 `hidden` 且
+`display:flex`，但父级 `settingsOverlay.hidden` 为 `display:none`，子树布局恒 0×0。
+
+- 补回缺失的 `</div>`，并新增 3 条静态断言防回退（`<div>` 开闭配平 / `settingsOverlay`
+  有匹配闭合 / `adminLoginOverlay` 位于 `settingsOverlay` 之外）。
+
+## 🎛 面板易用性打磨（PR #130 / #131 / #132，[@ezjbc](https://github.com/ezjbc)）
+
+三处纯前端改进，都不改接口与既有 DOM 结构，且各补了静态断言防回退：
+
+- **设置面板补上模型查找入口（#131）**：「模型降级链」与「思考强度」两块都要填
+  `channel/model` 完整 ID，此前只能关掉设置弹层、跳回首页查、再手工抄回来。现两处标题右侧各加
+  「🔍 查询模型」按钮，复用首页同一个查找弹层。**审查跟进修出真实缺陷**：按钮同时带 `.icon-btn`
+  （`width:30px` 纯图标尺寸），只覆盖 `height` 不覆盖 `width` 会让 68px 标签挣出 30px 边框盒、
+  压到相邻内容；已补 `width:auto` 并加断言（原先只校验选择器存在，对本缺陷会假绿）。
+- **模型查找结果不再截断（#130）**：原 `MODEL_SEARCH_MAX = 12` 让结果只渲染前 12 条，
+  渠道多或前缀相似时想找的模型看不到。现结果全量渲染，超出对话框高度的部分由 `.ms-list`
+  纵向滚动（对话框尺寸不变）；`min-height:0` 是让 flex 子项可滚动的前提，已在注释标明。
+- **思考强度行模型 ID 不再被截断（#132）**：`renderEffList` 的 ID 列用了 `.lbl.wide`（定宽
+  `90px`），同时给定宽与 `max-width` 时取较小值 ⇒ 内联 `max-width:260px` 从未生效。改为
+  `width:auto;max-width:340px`，短 ID 自适应、长 ID 在 340px 处省略。
+
+## 🔓 OpenCodeZen 匿名车道与伪装头跟进上游闸门（R69，issue #117）
+
+issue #117 二次反馈「升级了还是恒 403」，并附**逐项消元矩阵**称上游 2026-10-14 起有三道形状闸门。
+经核实，其引用的参考实现注释**确实存在且当前有效**（opencode2api 明确记载该三处变更），
+故按参考实现对齐：
+
+- **匿名车道改走 `/inference/v1`**（新增 `AnonymousBase`，`base()` 按凭证分流：匿名 → `/inference`，
+  自备 `sk-…` key → `/zen`）。上游把 **keyless 推理**从 `/zen` 迁到了独立入口，两条车道基址已分离。
+- **不再发 `x-opencode-request`**：该关联头一旦出现即判非官方客户端 ⇒ 403。
+- **`x-opencode-project` 改裸 40 位小写 hex**：`prj_` 前缀的规范 id 会被拒（值本身不校验，只校验形状），
+  由 session 经 sha256 派生 ⇒ 同一会话稳定映射同一 project（保住 prompt cache 亲和）。
+- 顺带补发参考实现要求、本仓此前**缺失**的 `x-opencode-session-id`（与 `x-opencode-session` 同值）。
+
+**如实披露（不是「已复现」）**：本仓在 CN 直连与 JP 代理出口下，出厂形状与逐项变体共 **56 次**
+匿名调用**全部 200**（含 `zen/v1` + `prj_` + `x-opencode-request`），同时**负对照有效**
+（去掉 `bash`/`read` 桩工具 ⇒ 403），证明探针确能观测闸门。故判断为**上游按出口/后端金丝雀下发**，
+而非闸门不存在。换到 `/inference` 在两种情形下都不会更差（两基址的 `GET /models` 完全相同、均 200），
+故跟随参考实现；**若仍有 403，请附日志里的上游原文 body。**
+
+## 🔧 合并期修出的跨切面缺陷
+
+1. **小浣熊 JWT uid 提取漏改两处（R67 补正）**：上游迁站后 JWT 换成标准 OIDC，
+  **无 `name` claim**（账号标识在 `sub`）。PR #124 只给「登录落盘」与 `web.go` 补了 `sub` 回落，
+  而 `internal/raccoon/clientsession.go`（**客户端会话自愈**）与 `internal/app/import_local.go`
+  （**从客户端导入**）仍只读 `name` ⇒ 两路恒空：前者报「uid 不匹配」使自愈**永久失效**
+  （不变式 19），后者把账号落成 `raccoon-default.json`。现收敛为**唯一取数点 `raccoon.JWTUID`**
+  （旧版取 `name`、非空才认，否则回落 `sub`），四处共用并删掉已死代码的 `jwtClaim`。
+2. **降级链的 `runtimeCapacity` 死代码与过期文案**：PR #127 删掉提前返回后，`runtimeCapacity`
+  的 `hasHealthy` 返回值已无人使用，折叠为单一 `modelHasCapacity`；面板/统计里写死「主模型全冷」
+  的文案同步改为覆盖「整渠道全灭」。
+3. **OfficeAce 流内 error 帧误报（合并期实证）**：`errorSniffer` 原用
+  `strings.Contains(line, "error")` 判据——正常回答正文里只要出现 `error` 字样（模型写代码/
+  解释报错）就被当成错误帧 ⇒ 产出 `StreamError` ⇒ `statusOfPayload` 默认 502 ⇒ 归 `ErrServer`
+  （Rotatable）⇒ handler 累计 `errCount` 后**冷却健康账号**。修为「必须能解析成 JSON 且顶层存在
+  `error` 键」。
+4. **OfficeAce 非流式路径吞掉内嵌错误**：`Aggregate` 原不做 error 嗅探，上游 200 + 流内 error 帧
+  被 `upstream.Aggregate` 当成「成功空回答」吞掉（实测 `err=nil`）——客户端看到空内容、账号不冷却
+  （与 R60 修 qwenwork 的正是同一形态，本渠道漏了非流式出口）。现与 `Stream` 同款嗅探。
+5. **OfficeAce `Extra` map 并发读写致命错误**：`a.Extra` 是 map，`refreshToken` 的 `addDead`
+  无锁就地写、`accountFromAuth` 无锁读 ⇒ Go `fatal error: concurrent map read and map write`
+  （**不可 recover，直接打死进程**，实测复现）。修为 `accountFromAuth` 持 `RLock`、`addDead` 持 `Lock`。
+6. **OfficeAce「从客户端导入」丢 refresh_token**：`Account.Export()` 原缺 `RefreshToken` 字段，
+  而导入路径用它落盘 ⇒ 导入的账号只有 ~2h 临时凭据，之后积分/签到**永久无法续期**
+  （对话走不过期的网关凭据，故极隐蔽）。现补字段并在导入处落盘 + 对无 refresh_token 的账号给出提示。
+7. **OfficeAce 能力字段不编造（R49）**：`fetchModels`/`StaticModels` 原一律置
+  `SupportsTools/SupportsReasoning = true`（上游目录只回 id，无任何声明）⇒ 属编造。现保持零值（未知）。
+  另：401/403 从 `ErrSessionDead`（会 `pool.Disable` 永久禁用）改归 `ErrAccountFault`（软冷却可自愈），
+  `reloadAccounts` 补上 OfficeAce 分支（否则 OAuth/导入落盘后账号要等重启才进池，R34/R41 家族）。
+
+## 📝 文档与决议整合
+
+- AGENTS.md：新增 **R67（小浣熊迁站）**、**R68（监听失败终止）**、**R69（oczen 车道与伪装头）**，
+  R54 触发判据同步扩展，R44 注明「入口与 cookie 名已更新，见 R67」；OpenCodeZen 渠道说明改为四道闸门；
+  决议索引更新为 R1–R69。
+- **PR #128 的 oczen 核心未采纳（本仓实现更优）**：PR #128 与本仓已落地的 R69 同向，但其核心相对本仓
+  是退化版——① 把 `DefaultBase` 一刀切改成 `/inference/v1`，**丢掉键控车道**（本仓 `base()` 按凭证
+  分流：匿名 → `AnonymousBase`(/inference)，自备 `sk-…` key → `DefaultBase`(/zen)，与参考实现
+  `Upstream.Zen` / `Upstream.Anonymous` 双字段一致）；② **漏发 `x-opencode-session-id`**（参考实现要求
+  两个 session 头同值）。故 oczen 三文件与 AGENTS.md 保留本仓版本，仅采纳其文档/夹具/重复行等净残差：
+  `DEVELOPMENT.md`（端点按车道分流 + 闸门清单补 `-session-id`）、`README.md`（systemone 示例端点）、
+  `internal/provider/provider.go` 注释、`internal/devdump/devdump_on_test.go` 夹具、
+  `internal/oczen/live_test.go` 注释、`cmd/wild-work/web/app.js`（删 `openSettings` 里重复两遍的
+  `editCustomChannels`/`renderCustomChList`）。
+- 回归：`internal/login_raccoon`、`internal/raccoon`（`TestJWTUID` / 新版 OIDC 自愈）、
+  `internal/app`（uid 单点来源静态锁）、`internal/server`（降级链 13 例）、
+  `internal/oczen`（车道分流 / 伪装头形状 / project 派生 + 实盘 live）、
+  `cmd/wild-work/listen_fail_test.go`、`scripts/ui-static-check.mjs`。
+
+## 🙏 致谢
+
+| 贡献者 | 内容 |
+|--------|------|
+| [@zkj123](https://github.com/zkj123) | #122 新增华为云果办 OfficeAce 渠道（对话/积分/签到/OAuth 登录/DPAPI） |
+| [@xxhhlk](https://github.com/xxhhlk) | #124 小浣熊登录跟进上游迁站、#126 监听失败终止进程 |
+| [@ezjbc](https://github.com/ezjbc) | #127 整渠道全灭时跨渠道模型降级（R54 触发判据扩展）；#130/#131/#132 面板查找与模型 ID 显示打磨 |
+| [@sept13-yu](https://github.com/sept13-yu) | issue #125 管理面板登录层不可见（定位到缺失的 `</div>`） |
+| [@fmdxx1991](https://github.com/fmdxx1991) | issue #117 与 #128 OpenCodeZen 恒 403（附逐项消元矩阵，定位到端点与两个伪装头闸门） |
+| [@jianzhangg](https://github.com/jianzhangg) | #135 WorkBuddyAI 对话补 `X-Conversation-ID`（修上游渠道校验 11-128，附 5.8.4 抓包口径） |
+| [@danshui93](https://github.com/danshui93) | issue #133 国际版全模型 400 `11-128`（首个现场报告 + 指出国内版不受影响） |

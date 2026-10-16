@@ -25,6 +25,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"wild-work/internal/auth"
 	"wild-work/internal/cline"
 	"wild-work/internal/config"
+	"wild-work/internal/custom"
 	"wild-work/internal/devdump"
 	"wild-work/internal/gateway"
 	"wild-work/internal/glm"
@@ -40,6 +42,7 @@ import (
 	"wild-work/internal/loopguard"
 	"wild-work/internal/monkeycode"
 	"wild-work/internal/oczen"
+	"wild-work/internal/officeace"
 	"wild-work/internal/platform"
 	"wild-work/internal/pool"
 	"wild-work/internal/provider"
@@ -50,6 +53,7 @@ import (
 	"wild-work/internal/raccoon"
 	"wild-work/internal/scheduler"
 	"wild-work/internal/server"
+	"wild-work/internal/stats"
 	"wild-work/internal/systray"
 	"wild-work/internal/traework"
 	"wild-work/internal/upstream"
@@ -181,11 +185,16 @@ func main() {
 	if err != nil {
 		fatal("读取 Cline 账号目录失败：%v", err)
 	}
+	// OfficeAce：导入型渠道，凭据由面板从本机 OfficeAce 客户端文件发现或自助 OAuth 登录写入 auths/。
+	oaAuths, err := auth.LoadOfficeAceDir(cfg.AuthDir)
+	if err != nil {
+		fatal("读取 OfficeAce 账号目录失败：%v", err)
+	}
 	// OpenCodeZen 匿名通道无凭证文件：全程只有一个虚拟账号，
 	// 不经目录扫描、不参与 reload（见 app.reloadAccounts 的说明）。
 	ocAuths := []*auth.Auth{oczen.AnonymousAuth()}
-	log.Printf("loaded accounts: workbuddy=%d %s, traework=%d, qoder=%d, qodercn=%d, qodercom=%d, workbuddyai=%d, qwenwork=%d, glm=%d, monkeycode=%d, raccoon=%d, loomy=%d, cline=%d, oczen=%d(匿名) from %s",
-		len(wbAuths), cfg.Region, len(trAuths), len(qdAuths), len(qcnAuths), len(qcmAuths), len(wbaAuths), len(qwAuths), len(glmAuths), len(mcAuths), len(rcAuths), len(lmAuths), len(clAuths), len(ocAuths), cfg.AuthDir)
+	log.Printf("loaded accounts: workbuddy=%d %s, traework=%d, qoder=%d, qodercn=%d, qodercom=%d, workbuddyai=%d, qwenwork=%d, glm=%d, monkeycode=%d, raccoon=%d, loomy=%d, cline=%d, officeace=%d, oczen=%d(匿名) from %s",
+		len(wbAuths), cfg.Region, len(trAuths), len(qdAuths), len(qcnAuths), len(qcmAuths), len(wbaAuths), len(qwAuths), len(glmAuths), len(mcAuths), len(rcAuths), len(lmAuths), len(clAuths), len(oaAuths), len(ocAuths), cfg.AuthDir)
 
 	wbPool := pool.New(filepath.Join(stateDir, "state-workbuddy.json"))
 	for _, a := range wbAuths {
@@ -243,6 +252,11 @@ func main() {
 	for _, a := range clAuths {
 		clPool.Add(a)
 	}
+	// OfficeAce：真多账号池（每个华为账号一份凭据），不置 SingleAccount。
+	oaPool := pool.New(filepath.Join(stateDir, "state-officeace.json"))
+	for _, a := range oaAuths {
+		oaPool.Add(a)
+	}
 	// oczen：整池只有一个匿名虚拟账号，state 仅用于记冷却（无积分、无签到）
 	ocPool := pool.New(filepath.Join(stateDir, "state-oczen.json"))
 	for _, a := range ocAuths {
@@ -282,6 +296,11 @@ func main() {
 	// 长回答必被从中间掐断。共用 Transport 以复用连接池。
 	clUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 	clUp.StreamHTTP.Transport = clUp.HTTP.Transport
+	oaUp := officeace.New()
+	// OfficeAce 上游为华为 AgentArts 网关：恒 stream=true，长回答（含思维链）常见，
+	// 非流式 client 保留总超时兜底；StreamHTTP 不设 Timeout（R35）。
+	oaUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
+	oaUp.StreamHTTP.Transport = oaUp.HTTP.Transport
 	ocUp := oczen.New()
 	glmUp := glm.New()
 	// ⚠️ 只改 HTTP（非流式）的 Timeout。
@@ -317,6 +336,7 @@ func main() {
 		provider.Raccoon.String():     {rcUp.HTTP, rcUp.StreamHTTP},
 		provider.Loomy.String():       {lmUp.HTTP, lmUp.StreamHTTP},
 		provider.Cline.String():       {clUp.HTTP, clUp.StreamHTTP},
+		provider.OfficeAce.String():   {oaUp.HTTP, oaUp.StreamHTTP},
 		provider.Oczen.String():       {ocUp.HTTP, ocUp.StreamHTTP},
 		provider.GLM.String():         {glmUp.HTTP, glmUp.StreamHTTP},
 	})
@@ -372,12 +392,15 @@ func main() {
 	// 9:00/21:00 签到与 22:00 保活，每天产生两次必然失败的调用与失败日志。
 	mcSch := scheduler.New(scheduler.Config{Pool: mcPool, Upstream: mcUp, Name: "monkeycode",
 		CheckinMinutes: []int{}, KeepaliveHours: []int{}, ExpiringThreshold: expiringThreshold, Ledger: lg})
-	// 小浣熊：无签到（CheckinMinutes 用显式空切片，nil 会被补成 9:00/21:00）；
+	// 小浣熊：签到走 setting_info（每日积分惰性落账的触发点，见 internal/raccoon/checkin.go）。
 	// access_token 实测仅 ≈2h，而 refresh_token ≈30 天，
 	// 故保活比其它渠道更密（每 4 小时一次）以减少「请求先 401 再刷新」的额外往返；
 	// 请求路径上的 refreshIfSessionDead 仍会兜底自愈。
+	//
+	// 签到时间用全局配置（checkinMinutes）：上游按天去重、无活动上线延迟问题，
+	// 故**不设 CheckinRetryUntil**（窗口重试是为「活动尚未创建」设计的，本渠道无此语义）。
 	rcSch := scheduler.New(scheduler.Config{Pool: rcPool, Upstream: rcUp, Name: "raccoon",
-		CheckinMinutes: []int{}, KeepaliveHours: []int{1, 5, 9, 13, 17, 21}, ExpiringThreshold: expiringThreshold, Ledger: lg})
+		CheckinMinutes: checkinMinutes, KeepaliveHours: []int{1, 5, 9, 13, 17, 21}, ExpiringThreshold: expiringThreshold, Ledger: lg})
 	// Loomy：无签到，且**上游无 refresh 端点**（session 14 天，到期需重新导入）；
 	// 定时任务全部关闭（显式空切片）：refreshToken 为空，保活虽会按「无 refresh token」
 	// 跳过、不会误禁用账号，但每天仍空跑一次并记录失败，故直接关掉。
@@ -388,6 +411,11 @@ func main() {
 	// 于是每天空跑一次必然失败的签到，并在面板渲染红色「签到失败」。
 	clSch := scheduler.New(scheduler.Config{Pool: clPool, Upstream: clUp, Name: "cline",
 		CheckinMinutes: []int{}, KeepaliveHours: []int{}, ExpiringThreshold: expiringThreshold, Ledger: lg})
+	// OfficeAce：有每日签到（bonus/claim）但要先有临时凭据（V11 签名），保活用于续期。
+	// CheckinMinutes 用全局签到时间；KeepaliveHours 用配置保活时段（临时凭据约 2h 到期）。
+	oaSch := scheduler.New(scheduler.Config{Pool: oaPool, Upstream: oaUp, Name: "officeace",
+		CheckinMinutes: checkinMinutes, KeepaliveHours: cfg.Schedule.KeepaliveHours,
+		ExpiringThreshold: expiringThreshold, Ledger: lg})
 	// OpenCodeZen 匿名：无账号、无签到、无 token 可保活（凭证是常量 public）。
 	// CheckinMinutes/KeepaliveHours 均为显式空切片 → 调度器不发生任何上游调用。
 	ocSch := scheduler.New(scheduler.Config{Pool: ocPool, Upstream: ocUp, Name: "oczen",
@@ -418,6 +446,7 @@ func main() {
 		provider.Loomy:      {Kind: provider.Loomy, Pool: lmPool, Upstream: lmUp, StaticModels: loomy.StaticModels()},
 		provider.GLM:        {Kind: provider.GLM, Pool: glmPool, Upstream: glmUp, StaticModels: glm.StaticModels()},
 		provider.Cline:      {Kind: provider.Cline, Pool: clPool, Upstream: clUp, StaticModels: cline.StaticModels()},
+		provider.OfficeAce:  {Kind: provider.OfficeAce, Pool: oaPool, Upstream: oaUp, StaticModels: officeace.StaticModels()},
 		// 注意：GLM **不**置 SingleAccount。
 		//
 		// 早期误判：以为「凭据轮换后不可人工恢复」就该按单账号处理。但
@@ -446,7 +475,13 @@ func main() {
 		provider.Loomy:       {Kind: provider.Loomy, Pool: lmPool, Upstream: lmUp, Scheduler: lmSch},
 		provider.GLM:         {Kind: provider.GLM, Pool: glmPool, Upstream: glmUp, Scheduler: glmSch},
 		provider.Cline:       {Kind: provider.Cline, Pool: clPool, Upstream: clUp, Scheduler: clSch},
+		provider.OfficeAce:   {Kind: provider.OfficeAce, Pool: oaPool, Upstream: oaUp, Scheduler: oaSch},
 		provider.Oczen:       {Kind: provider.Oczen, Pool: ocPool, Upstream: ocUp, Scheduler: ocSch},
+	}
+
+	initCustomServerRts, initCustomAppRts, customNames := buildCustomRuntimes(cfg.CustomChannels, stateDir)
+	for k, rt := range initCustomAppRts {
+		appRuntimes[k] = rt
 	}
 
 	appInst, err := app.New(app.Options{
@@ -472,6 +507,12 @@ func main() {
 	qwSch.SetRefreshObserver(func(uid string, ok bool, msg string) { appInst.NotifyRefresh("qwenwork", uid, ok, msg) })
 	glmSch.SetCheckinObserver(func(r scheduler.CheckinResult) { appInst.NotifyCheckin("glm", r) })
 	glmSch.SetRefreshObserver(func(uid string, ok bool, msg string) { appInst.NotifyRefresh("glm", uid, ok, msg) })
+	// 小浣熊签到已接入（setting_info 触发每日积分落账，见 internal/raccoon/checkin.go）：
+	// 结果必须写日志——面板的「签到成功/失败」标签与 stats 的签到收入都读日志。
+	rcSch.SetCheckinObserver(func(r scheduler.CheckinResult) { appInst.NotifyCheckin("raccoon", r) })
+	rcSch.SetRefreshObserver(func(uid string, ok bool, msg string) { appInst.NotifyRefresh("raccoon", uid, ok, msg) })
+	oaSch.SetCheckinObserver(func(r scheduler.CheckinResult) { appInst.NotifyCheckin("officeace", r) })
+	oaSch.SetRefreshObserver(func(uid string, ok bool, msg string) { appInst.NotifyRefresh("officeace", uid, ok, msg) })
 
 	// HTTP handler：OpenAI 端点 + Web UI + 管理 API
 	sub, err := fs.Sub(webFS, "web")
@@ -479,43 +520,71 @@ func main() {
 		fatal("embed web: %v", err)
 	}
 	inner := server.NewHandler(server.Config{
-		Runtimes:       runtimes,
-		APIKey:         cfg.APIKey,
-		Ledger:         appInst.Ledger(),
-		Stats:          appInst.Stats(), // 转发路径插桩 AddUsage/AddRequestRow（运行统计）
-		HardCooldown:   cfg.HardCreditDur,
-		SoftCooldown:   cfg.SoftRateDur,
-		ErrThreshold:   cfg.Cooldown.ErrThresh,
-		ErrCooldown:    cfg.ErrCooldownDur,
-		ModelFallbacks: cfg.ModelFallback, // 启动时载入降级链（此前仅面板保存后热更新，重启即丢）
-		WebUI:          sub,
-		AttachAPI:      appInst.HandleAPI,
+		Runtimes:         runtimes,
+		APIKey:           cfg.APIKey,
+		Ledger:           appInst.Ledger(),
+		Stats:            appInst.Stats(), // 转发路径插桩 AddUsage/AddRequestRow（运行统计）
+		HardCooldown:     cfg.HardCreditDur,
+		SoftCooldown:     cfg.SoftRateDur,
+		ErrThreshold:     cfg.Cooldown.ErrThresh,
+		ErrCooldown:      cfg.ErrCooldownDur,
+		ModelFallbacks:   cfg.ModelFallback,    // 启动时载入降级链（此前仅面板保存后热更新，重启即丢）
+		ReasoningEfforts: cfg.ReasoningEfforts, // 启动时载入思考强度映射（同上）
+		WebUI:            sub,
+		AttachAPI:        appInst.HandleAPI,
 	})
+	inner.SetCustomRuntimes(initCustomServerRts)
 
 	// 两层结构：外层兼容层只接管三个新端点，其余（含 /v1/chat/completions、Web UI、
 	// 管理 API）原样落到内层 handler，旧客户端的调用栈完全不变。
 	// 渠道清单注入 Router，用于校验模型名前缀并给出可读报错。
-	var channels []string
+	var builtinChannels []string
 	for k := range runtimes {
-		channels = append(channels, k.String())
+		builtinChannels = append(builtinChannels, k.String())
 	}
+
+	// chMu/channels 持有「当前生效的完整渠道清单」（内建 + 启用中的自定义），供
+	// compat syncer 与 custom syncer 共用（channelList 类型，便于单测锁住）。
+	// 为什么必须是可变共享态而不能各自用启动快照：compat syncer 与 custom syncer 分属
+	// 不同保存路径，若 compat syncer 闭包捕获启动快照，则「先加自定义渠道、
+	// 后单改模型映射并保存」会把清单重置回启动态 ⇒ 新渠道被丢掉，/v1/responses 与
+	// /v1/messages 报 unknown channel（R61 同族的「只实现一条通道」缺陷）。
+	chList := &channelList{builtin: builtinChannels, custom: customNames}
+	currentChannels := chList.snapshot
+
 	compat := gateway.New(gateway.Config{
 		Inner:  inner,
 		APIKey: cfg.APIKey,
 		Router: gateway.Router{
 			Default:  cfg.Compat.DefaultChannel,
 			Map:      cfg.Compat.ModelMap,
-			Channels: gateway.SortChannels(channels),
+			Channels: gateway.SortChannels(currentChannels()),
 		},
 		MaxTokensCap: cfg.Compat.MaxTokensCap,
 	})
 	// 面板保存 compat 时热更新兼容层路由表（不然新映射要重启才生效）
 	appInst.SetCompatSyncer(func(defaultChannel string, maxTokensCap int, modelMap map[string]string) {
-		compat.SetCompat(defaultChannel, maxTokensCap, modelMap, channels)
+		compat.SetCompat(defaultChannel, maxTokensCap, modelMap, currentChannels())
 	})
 	// 面板保存模型降级链时热更新内层 handler（不然新链要重启才生效）
 	appInst.SetModelFallbackSyncer(func(rules []config.ModelFallbackRule) {
 		inner.SetModelFallbacks(rules)
+	})
+	// 面板保存思考强度映射时热更新内层 handler（不然新映射要重启才生效）
+	appInst.SetReasoningEffortsSyncer(func(efforts map[string]string) {
+		inner.SetReasoningEfforts(efforts)
+	})
+	// 面板保存自定义渠道时热更新内层 handler、app 运行时与兼容层路由表（R66）
+	appInst.SetCustomChannelsSyncer(func(customChannels []custom.ChannelConfig) {
+		newServerRts, newAppRts, newNames := buildCustomRuntimes(customChannels, stateDir)
+		inner.SetCustomRuntimes(newServerRts)
+		appInst.UpdateCustomRuntimes(newAppRts)
+
+		// 同步更新共享渠道清单（下一步 compat.SetCompat 用同一份，避免两条通道打架）
+		chList.setCustom(newNames)
+
+		compat.SetCompat(cfg.Compat.DefaultChannel, cfg.Compat.MaxTokensCap, cfg.Compat.ModelMap, currentChannels())
+		inner.InvalidateModels()
 	})
 	// 备用上游通道无需热更新接线：面板保存走 app.SetBackupProxy → backuplink.Set（只换指针），
 	// 渠道在命中地区拒绝时按需自取（R57），因此不存在旧的「两张接线表不一致」失效形态。
@@ -537,7 +606,12 @@ func main() {
 	appInst.SetRootHandler(mux)
 
 	if err := appInst.StartServer(); err != nil {
-		log.Printf("listen %s failed: %v（面板中将提示）", cfg.Listen.Addr(), err)
+		// 监听失败必须终止：只记日志继续跑会让调度器与托盘照常起来，
+		// 表现为「面板看着一切正常、其实是别的实例在服务本端口」，
+		// 而两个进程共享同一数据目录，会重复签到并互相覆盖刷新出的 token。
+		fatal("监听 %s 失败：%v\n\n该端口可能已被占用（例如已有一个 wild-work 实例在运行）。\n"+
+			"请先退出已有实例，或改用 config.json 的 listen.port（也可用环境变量 WILDWORK_LISTEN）。",
+			cfg.Listen.Addr(), err)
 	}
 
 	// 调度器后台运行
@@ -561,6 +635,8 @@ func main() {
 	// Cline 的 Run 同样不可漏（R34：漏了不报错，只表现为该渠道定时逻辑从不运行）。
 	// 本渠道任务全关，Run 只会阻塞等 ctx/配置变更，但缺了它将来加任务即静默失效。
 	go clSch.Run(sctx)
+	// OfficeAce 的 Run 不可漏（R34）：本渠道有签到与保活。
+	go oaSch.Run(sctx)
 
 	// 积分自动刷新覆盖全部渠道：
 	// - workbuddyai / qoder 无签到活动，不自动刷就会一直显示旧值或 0；
@@ -791,6 +867,33 @@ func fatal(format string, args ...any) {
 // migrateStateFiles 旧版 state.json 兼容：旧版 WorkBuddy 状态文件名为 state.json，
 // 新版改为 state-workbuddy.json。若旧文件存在且新文件不存在，则重命名。
 // TraeWork 状态文件始终是 state-traework.json，无需迁移。
+// channelList 持有「当前生效的完整渠道清单」（内建 + 启用中的自定义），供 compat 与
+// custom 两条保存通道共用。零值可用：snapshot 返回空表。
+// 单测锁定「setCustom 后 snapshot 含新渠道、且不与内建重复」——这正是原始实现的缺陷：
+// compat syncer 捕获启动快照，导致后加的自定义渠道在某条保存路径下被丢弃。
+type channelList struct {
+	mu      sync.Mutex
+	builtin []string
+	custom  []string
+}
+
+// setCustom 替换自定义渠道清单（内建部分不变）。
+func (c *channelList) setCustom(custom []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.custom = append([]string(nil), custom...)
+}
+
+// snapshot 返回内建 + 自定义的完整渠道清单（拷贝，调用方可安全持有）。
+func (c *channelList) snapshot() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]string, 0, len(c.builtin)+len(c.custom))
+	out = append(out, c.builtin...)
+	out = append(out, c.custom...)
+	return out
+}
+
 func migrateStateFiles(oldStateFile, stateDir string) {
 	newFp := filepath.Join(stateDir, "state-workbuddy.json")
 	if _, err := os.Stat(newFp); err == nil {
@@ -817,4 +920,47 @@ func migrateStateFiles(oldStateFile, stateDir string) {
 	}
 	_ = os.Rename(oldStateFile, oldStateFile+".old")
 	log.Printf("已迁移 state.json → state-workbuddy.json")
+}
+
+// buildCustomRuntimes 将配置中的自定义渠道列表装配为 server 与 app 运行时（R66）。
+func buildCustomRuntimes(channels []custom.ChannelConfig, stateDir string) (map[provider.Kind]*server.Runtime, map[provider.Kind]*app.Runtime, []string) {
+	sRuntimes := map[provider.Kind]*server.Runtime{}
+	aRuntimes := map[provider.Kind]*app.Runtime{}
+	var names []string
+
+	for _, cc := range channels {
+		if !cc.IsEnabled() {
+			continue
+		}
+		k := provider.Kind(cc.Name)
+		client := custom.New(cc)
+		p := pool.New(filepath.Join(stateDir, "state-custom-"+cc.Name+".json"))
+		au := &auth.Auth{
+			Kind:      cc.Name,
+			UID:       "custom-" + cc.Name,
+			Nickname:  cc.Name + " (自定义)",
+			ExpiresAt: 4102444800,
+		}
+		p.Add(au)
+		p.SetDisabled(au.UID, false)
+		p.ClearPenalty(au.UID)
+
+		sRuntimes[k] = &server.Runtime{
+			Kind:                    k,
+			Pool:                    p,
+			Upstream:                client,
+			StaticModels:            client.StaticModels(),
+			SingleAccount:           true,
+			NoCooldownOnServerError: true,
+		}
+		aRuntimes[k] = &app.Runtime{
+			Kind:     k,
+			Pool:     p,
+			Upstream: client,
+			Custom:   true,
+		}
+		names = append(names, cc.Name)
+		stats.RegisterChannelKind(cc.Name)
+	}
+	return sRuntimes, aRuntimes, names
 }

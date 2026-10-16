@@ -126,7 +126,6 @@ async function refreshFees() {
 // ---------- 模型查找（纯前端：从最近一次 /api/fees 结果里按关键字过滤） ----------
 // lastFees 最近一次费率接口响应（loadFees/refreshFees 填充）；查找面板读它取全渠道模型。
 let lastFees = null;
-const MODEL_SEARCH_MAX = 12; // 结果上限：超出只提示、不纵向滚动，保证对话框固定高度
 
 // collectAllModels 展平全渠道模型，附带裸名/完整 ID（完整 ID = 渠道/模型，即客户端该填的名字）。
 function collectAllModels() {
@@ -154,18 +153,17 @@ function openModelSearch() {
 }
 function closeModelSearch() { $("modelSearchOverlay").classList.add("hidden"); }
 
-// renderModelSearch 按关键字过滤全渠道模型并渲染（固定高度、限量、超出提示）。
+// renderModelSearch 按关键字过滤全渠道模型并渲染（对话框固定高度，结果在 .ms-list 内滚动）。
 // 关键字匹配完整 ID 或裸名（大小写不敏感）——两处都包含渠道名，故搜渠道亦可。
 function renderModelSearch(q) {
   const kw = String(q || "").trim().toLowerCase();
   const all = collectAllModels();
   const hit = kw ? all.filter((x) => x.full.toLowerCase().includes(kw) || x.short.toLowerCase().includes(kw)) : all;
-  const shown = hit.slice(0, MODEL_SEARCH_MAX);
   const box = $("modelSearchList");
-  if (!shown.length) {
+  if (!hit.length) {
     box.innerHTML = `<div class="ms-empty">${all.length ? "无匹配模型" : "费率数据尚未加载，请点「刷新」后再试"}</div>`;
   } else {
-    box.innerHTML = shown.map(({ ch, m, short, full }) => {
+    box.innerHTML = hit.map(({ ch, m, short, full }) => {
       const caps = [m.supports_images ? "👁" : "", m.supports_reasoning ? "🧠" : ""].join("");
       // 档位小字（issue #96）：上游声明才显示
       const eff = (m.reasoning_efforts && m.reasoning_efforts.length)
@@ -181,14 +179,9 @@ function renderModelSearch(q) {
         + `</div>`;
     }).join("");
   }
-  // 底部提示：命中数 / 未显示数（结果超上限时明确告知，用户可细化关键字）。
-  const hidden = hit.length - shown.length;
+  // 底部提示：命中数（结果全量渲染，列表本身可滚动，故不再提示「未显示」）。
   $("modelSearchFoot").textContent = !all.length ? ""
-    : (hit.length === 0 ? "无匹配"
-      : (hidden > 0
-        ? (kw ? `命中 ${hit.length} 个，仅显示前 ${shown.length} 个，还有 ${hidden} 个未显示，请细化关键字`
-              : `共 ${hit.length} 个模型，仅显示前 ${shown.length} 个，输入关键字可缩小范围`)
-        : `共 ${hit.length} 个匹配`));
+    : (hit.length === 0 ? "无匹配" : `共 ${hit.length} 个匹配`);
 }
 
 // ---------- 积分明细浮窗 ----------
@@ -430,20 +423,21 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen", cline: "Cline" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen", cline: "cline" };
-const chLabel = (k) => CH_LABEL[k] || "WorkBuddy";
-const chClass = (k) => CH_CLASS[k] || "wb";
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen", cline: "Cline", officeace: "OfficeAce" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen", cline: "cline", officeace: "officeace" };
+const chLabel = (k) => CH_LABEL[k] || k;
+const chClass = (k) => CH_CLASS[k] || "custom";
 // 不支持显式签到（手动按钮）的渠道：
 // WorkBuddy 国际版不提供手动签到，而是自动对话保活领日活奖励；
-// 千问办公无签到活动；MonkeyCode 无签到端点；小浣熊无签到端点；Loomy 无签到端点；OpenCodeZen 匿名通道无账号概念（也无积分）。
-const NO_EXPLICIT_CHECKIN = new Set(["workbuddyai", "qwenwork", "monkeycode", "raccoon", "loomy", "oczen", "cline"]);
+// 千问办公无签到活动；MonkeyCode 无签到端点；Loomy 无签到端点；OpenCodeZen 匿名通道无账号概念（也无积分）。
+// 小浣熊已实现签到（setting_info 触发每日积分落账，见 internal/raccoon/checkin.go），支持手动按钮。
+const NO_EXPLICIT_CHECKIN = new Set(["workbuddyai", "qwenwork", "monkeycode", "loomy", "oczen", "cline"]);
 const noExplicitCheckin = (g) => NO_EXPLICIT_CHECKIN.has(g);
 // 导入型渠道：凭据由本机已登录的官方客户端提供，没有浏览器登录流程（见 internal/app/import_local.go）。
-const IMPORT_LOCAL_CHANNELS = new Set(["monkeycode", "raccoon", "loomy"]);
+const IMPORT_LOCAL_CHANNELS = new Set(["monkeycode", "raccoon", "loomy", "officeace"]);
 const isImportLocal = (ch) => IMPORT_LOCAL_CHANNELS.has(ch);
 // 支持「网页版自动登录」的渠道：后端拉起独立 profile 的浏览器，用户在网页里登录，
-// 后端经 CDP 捕获凭据（小浣熊：Cookie 里的 raccoon_refresh_token）。
+// 后端经 CDP 捕获凭据（小浣熊：Cookie 里的 xhx_token）。
 // 小浣熊两个集合都命中 —— 弹窗里同时给「网页版登录」与「从客户端导入」两个动作。
 const WEB_LOGIN_CHANNELS = new Set(["raccoon"]);
 const hasWebLogin = (ch) => WEB_LOGIN_CHANNELS.has(ch);
@@ -482,7 +476,7 @@ function creditsText(a) {
 }
 
 // 渠道汇总固定顺序（与添加按钮布局一致；traecode 是别名池不单独出现，qoder 下线仅存量兜底）
-const CH_SUMMARY_ORDER = ["workbuddy", "workbuddyai", "traework", "qodercn", "qodercom", "qwenwork", "glm", "cline", "oczen", "qoder"];
+const CH_SUMMARY_ORDER = ["workbuddy", "workbuddyai", "traework", "qodercn", "qodercom", "qwenwork", "glm", "cline", "officeace", "oczen", "qoder"];
 
 // renderSummary 渠道积分汇总条：每渠道一行「可用总积分 / 临期」，末尾合计。
 // 数据全部来自 state.accounts（pool 实时值），与账号卡片同源；
@@ -1016,6 +1010,7 @@ const NO_CHECKIN_LOGIN_HINT = {
   loomy: "（凭据来自本机已登录的 Loomy 客户端；上游无续期接口，约 14 天后需重新登录并再次导入）",
   glm: "（登录后请按下方指引复制 refresh_token 粘贴回来）",
   cline: "（无需登录：在 app.cline.bot 注册账号，Account / API Keys → Create API Key 后粘贴即可；Key 不过期也不轮换）",
+  officeace: "（凭据来自本机已登录的 OfficeAce 客户端；每日签到的临时凭据约 2 小时有效，本工具会自动续期）",
 };
 function promptLogin(channel) {
   pendingChannel = channel;
@@ -1025,6 +1020,27 @@ function promptLogin(channel) {
   const altBtn = $("btnLoginAlt");
   altBtn.classList.add("hidden");
   altBtn.onclick = null;
+
+  // OfficeAce（华为云果办）：主按钮走自助 OAuth（打开华为云授权页），
+  // 次按钮回退到「从本机 OfficeAce 客户端导入」。
+  if (channel === "officeace") {
+    pendingAction = "login";
+    $("lcTitle").textContent = "添加 OfficeAce 账号";
+    $("lcMsg").innerHTML = `点击「浏览器登录」将打开<b>华为云授权页</b>，用你的华为账号登录后，`
+      + `本工具会自动捕获凭据并添加账号（无需安装 OfficeAce 桌面端）。`
+      + `也可以点「从客户端导入」直接读取本机已登录的 OfficeAce 桌面端凭据。`
+      + `<div class="glm-warn" style="margin-top:10px">`
+      + `<div class="glm-warn-title">提示</div>`
+      + `对话走不过期的网关凭据；每日签到的临时凭据约 2 小时有效，本工具会自动续期。`
+      + `若同一账号的 refresh_token 被本工具与桌面端共用可能互踢，需在本工具单独登录一次。`
+      + `</div>`;
+    $("btnLoginConfirm").textContent = "浏览器登录";
+    altBtn.textContent = "从客户端导入";
+    altBtn.classList.remove("hidden");
+    altBtn.onclick = () => { pendingAction = "import"; confirmLogin(); };
+    $("loginConfirmOverlay").classList.remove("hidden");
+    return;
+  }
 
   // 网页版登录渠道：主按钮走「拉起浏览器 + 自动捕获凭据」，次按钮回退到本机客户端导入。
   if (hasWebLogin(channel)) {
@@ -1081,6 +1097,7 @@ function confirmLogin() {
   if (!pendingChannel) return;
   // 按 pendingAction 分发：小浣熊两种动作都支持，不能只看渠道是否属于导入型。
   if (pendingAction === "import") importLocal(pendingChannel);
+  else if (pendingChannel === "officeace") startOfficeAceWebLogin();
   else startLogin(pendingChannel);
 }
 
@@ -1124,11 +1141,62 @@ async function startLogin(channel) {
 
 async function cancelLogin() {
   try {
+    // 仅在 OfficeAce 流程进行中才调它的取消端点（否则对其它渠道是无谓的 400 噪音）。
+    if (oaPoll) { stopOfficeAcePoll(); cancelOfficeAceLogin(); }
     await api("/api/login/cancel", {});
     stopLoginPoll();
     $("loginOverlay").classList.add("hidden");
     toast("登录已取消");
   } catch (e) { toast(e.message); }
+}
+
+// ---- OfficeAce 自助登录（华为云 OAuth 授权码 + PKCE）----
+let oaPoll = null;
+async function startOfficeAceWebLogin() {
+  try {
+    const r = await api("/api/login/officeace_auto", {});
+    const url = r.auth_url;
+    if (!url) { toast("无法获取登录链接"); return; }
+    $("loginTitle").textContent = "添加 OfficeAce 账号";
+    $("loginMsg").textContent = "已在浏览器打开华为云授权页，请在其中登录并授权；完成后本工具会自动捕获凭据。"
+      + "若浏览器未自动打开，可点「复制链接」手动打开。";
+    $("loginOverlay").classList.remove("hidden");
+    $("btnCopyUrl").dataset.url = url;
+    if (r.warning) toast(r.warning, 6000);
+    startOfficeAcePoll();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function startOfficeAcePoll() {
+  stopOfficeAcePoll();
+  oaPoll = setInterval(async () => {
+    try {
+      const st = await api("/api/login/officeace_auto_status");
+      if (st.status === "done") {
+        stopOfficeAcePoll();
+        $("loginOverlay").classList.add("hidden");
+        toast(`OfficeAce 账号已添加${st.nickname ? "：" + st.nickname : ""}`);
+        await loadState();
+        refreshFees();
+      } else if (st.status === "failed" || st.status === "expired") {
+        stopOfficeAcePoll();
+        toast(st.error || "OfficeAce 登录失败", 8000);
+      } else if (st.status === "canceled" || st.status === "idle") {
+        stopOfficeAcePoll();
+      }
+    } catch (e) { /* 忽略瞬时错误 */ }
+  }, 2000);
+}
+
+function stopOfficeAcePoll() {
+  if (oaPoll) { clearInterval(oaPoll); oaPoll = null; }
+}
+
+function cancelOfficeAceLogin() {
+  stopOfficeAcePoll();
+  api("/api/login/officeace_auto_cancel", {}).catch(() => {});
 }
 
 function copyUrl() {
@@ -1297,27 +1365,31 @@ async function toggleAutostart() {
   } catch (e) { toast(e.message); loadState(); }
 }
 
-// ---------- 模型降级链（设置弹层：主模型全冷时按链顶备胎，不粘滞自动切回） ----------
+// ---------- 模型降级链（设置弹层：原模型无可用账号时按链顶备胎，不粘滞自动切回） ----------
 // fbRules 编辑态副本（openSettings 时从 state.model_fallback 深拷贝；保存成功后由 loadState 刷新）
 let fbRules = [];
 
-// renderFbList 渲染降级链编辑区：每条规则一行（主模型 → 备胎1 ×… ＋输入 ＋ | 🗑）。
-// 交互全部事件委托在 #fbList 上（data-del-rule / data-del-to / data-add-to）。
+// renderFbList 渲染降级链编辑区：每条规则一行——左列上下两行（主模型可编辑输入框 +
+// 备胎添加框），右侧 → 备胎 chips ＋ | 🗑。左列定宽 300px：主模型 ID 超长时在输入框内
+// 横向滚动（不遮挡箭头与档位），右侧 chips 不再为行内添加框预留宽度。
+// 交互全部事件委托在 #fbList 上（data-del-rule / data-del-to / data-add-to / data-edit-idx）。
 function renderFbList() {
   const rows = fbRules.map((r, i) => {
     const tos = r.to.map((t, j) =>
       `<span class="fb-to" style="display:inline-flex;align-items:center;gap:2px;background:var(--card,#f5f5f5);border:1px solid var(--line,#ddd);border-radius:10px;padding:1px 7px;margin:0 3px;font-family:ui-monospace,monospace;font-size:12px">${esc(t)}<a data-del-to="${i}:${j}" title="移除该备胎" style="cursor:pointer;color:var(--danger);margin-left:3px">×</a></span>`
     ).join("");
     return `<div class="row proxy-row" style="align-items:flex-start">
-      <span class="lbl wide" style="max-width:260px;overflow-wrap:anywhere;font-family:ui-monospace,monospace" title="${esc(r.from)}">${esc(r.from)}</span>
-      <span style="margin:0 4px">→</span>
-      <span style="flex:1;overflow-wrap:anywhere">${tos || "（无备胎）"}</span>
-      <input class="input fb-to-add" data-add-idx="${i}" style="width:170px" spellcheck="false" placeholder="＋备胎 ID（回车添加）">
-      <button class="icon-btn" data-add-to="${i}" title="把左侧备胎追加到该规则末尾">＋</button>
+      <span style="display:flex;flex-direction:column;gap:4px;width:300px;flex-shrink:0">
+        <input class="input fb-from-edit" data-edit-idx="${i}" value="${esc(r.from)}" spellcheck="false" title="主模型 ID（channel/model，可编辑；失焦或回车确认，点「保存降级链」生效）" style="font-family:ui-monospace,monospace">
+        <input class="input fb-to-add" data-add-idx="${i}" spellcheck="false" placeholder="＋备胎 ID（回车添加）">
+      </span>
+      <span style="margin:0 4px;padding-top:5px">→</span>
+      <span style="flex:1;overflow-wrap:anywhere;min-width:0">${tos || "（无备胎）"}</span>
+      <button class="icon-btn" data-add-to="${i}" title="把下方添加框中的备胎追加到该规则末尾">＋</button>
       <button class="icon-btn" data-del-rule="${i}" title="删除整条规则">🗑</button>
     </div>`;
   }).join("");
-  $("fbList").innerHTML = rows || `<div class="hint">（暂无规则——主模型全冷时将直接返回 503 提示）</div>`;
+  $("fbList").innerHTML = rows || `<div class="hint">（暂无规则——原模型无可用账号时将直接返回 503 提示）</div>`;
   $("fbErr").textContent = "";
 }
 
@@ -1340,6 +1412,188 @@ async function saveModelFallback() {
     $("fbErr").textContent = "";
     loadState();
   } catch (e) { $("fbErr").textContent = e.message; }
+}
+
+// ---------- 自定义渠道（OpenAI 兼容，R66） ----------
+// RESERVED_CHANNEL_NAMES 与 provider.BuiltinKinds() 同集：与内建渠道（或上游命名空间）
+// 同名时 server/app 两层会指向不同 Runtime，故前端先给即时反馈（后端同样会拒）。
+const RESERVED_CHANNEL_NAMES = new Set([
+  "workbuddy", "workbuddyai", "traework", "traecode", "qoder", "qodercn", "qodercom",
+  "qwenwork", "monkeycode", "raccoon", "loomy", "oczen", "glm", "cline", "cline-free",
+]);
+let editCustomChannels = [];
+
+// parseTokens 解析带 k/M 单位的 token 数（如 1M→1000000、64k→64000）；纯数字原样返回。
+function parseTokens(str, fallback) {
+  if (str === undefined || str === null || str === "") return fallback || 0;
+  if (typeof str === "number") return str;
+  const s = String(str).trim();
+  if (!s) return fallback || 0;
+  const upper = s.toUpperCase();
+  let mult = 1;
+  let numStr = upper;
+  if (upper.endsWith("M")) {
+    mult = 1000000;
+    numStr = upper.slice(0, -1).trim();
+  } else if (upper.endsWith("K")) {
+    mult = 1000;
+    numStr = upper.slice(0, -1).trim();
+  }
+  const n = parseFloat(numStr);
+  if (isNaN(n) || n < 0) return fallback || 0;
+  return Math.round(n * mult);
+}
+
+// formatTokenCount 反向格式化：优先整数 k/M（1M、64k），非整除时保留一位小数。
+function formatTokenCount(num) {
+  if (!num) return "—";
+  if (num >= 1000000 && num % 100000 === 0) return `${num / 1000000}M`;
+  if (num >= 1000 && num % 1000 === 0) return `${num / 1000}k`;
+  if (num >= 1000000) return `${(num / 1000000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (num >= 1000) return `${(num / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(num);
+}
+
+function renderCustomChList() {
+  const cards = editCustomChannels.map((c, i) => {
+    const isOff = c.enabled === false;
+    const offTag = isOff ? '<span class="tag neutral" style="margin-left:auto">已禁用</span>' : '<span class="tag ok" style="margin-left:auto">已启用</span>';
+    const keyMask = c.api_key ? (c.api_key.length > 8 ? c.api_key.slice(0, 3) + "…" + c.api_key.slice(-4) : "••••••") : "无密钥";
+    const models = c.models || [];
+
+    const modelRows = models.map((m, j) => {
+      const mid = typeof m === "string" ? m : m.id;
+      const ctxNum = typeof m === "object" ? parseTokens(m.context_window, 0) : 0;
+      const outNum = typeof m === "object" ? parseTokens(m.max_tokens, 0) : 0;
+      const ctx = ctxNum ? formatTokenCount(ctxNum) : "—";
+      const maxTok = outNum ? formatTokenCount(outNum) : "—";
+      const efforts = typeof m === "object" && m.reasoning_efforts && m.reasoning_efforts.length ? m.reasoning_efforts : [];
+      const defEff = typeof m === "object" && m.default_reasoning_effort ? m.default_reasoning_effort : (efforts[0] || "");
+      const rsnHtml = (typeof m === "object" && (m.supports_reasoning || efforts.length > 0))
+        ? `<span class="tag ok" title="默认: ${esc(defEff)}">${esc(defEff || "开启")}</span> <span class="hint">[${esc(efforts.join(", "))}]</span>`
+        : `<span class="hint">—</span>`;
+      const hasImg = typeof m === "object" && m.supports_images;
+      const hasRsn = typeof m === "object" && (m.supports_reasoning || efforts.length > 0);
+      const hasTools = typeof m === "object" ? m.supports_tools !== false : true;
+      const capTags = [];
+      if (hasImg) capTags.push('<span class="tag">识图</span>');
+      if (hasRsn) capTags.push('<span class="tag">思考</span>');
+      if (hasTools) capTags.push('<span class="tag">工具</span>');
+      const caps = capTags.length > 0 ? capTags.join(" ") : '<span class="hint">—</span>';
+
+      return `<tr>
+        <td><code>${esc(mid)}</code></td>
+        <td>${esc(ctx)}</td>
+        <td>${esc(maxTok)}</td>
+        <td>${rsnHtml}</td>
+        <td>${caps}</td>
+        <td style="text-align:center"><a data-del-model="${i}:${j}" style="cursor:pointer;color:var(--danger);font-weight:bold;font-size:14px" title="移除此模型">×</a></td>
+      </tr>`;
+    }).join("");
+
+    const tableHtml = models.length > 0 ? `
+      <table class="custom-models-table">
+        <colgroup>
+          <col style="width:auto">
+          <col style="width:75px">
+          <col style="width:75px">
+          <col style="width:130px">
+          <col style="width:130px">
+          <col style="width:36px">
+        </colgroup>
+        <thead>
+          <tr>
+            <th>模型 ID</th>
+            <th>上下文</th>
+            <th>最大输出</th>
+            <th>思考等级</th>
+            <th>能力</th>
+            <th style="text-align:center">操作</th>
+          </tr>
+        </thead>
+        <tbody>${modelRows}</tbody>
+      </table>
+    ` : `<div class="hint" style="margin:4px 0 8px">（该渠道尚未配置模型，请在下方添加模型及参数）</div>`;
+
+    return `
+    <div class="custom-ch-card">
+      <div class="custom-ch-header">
+        <span class="badge custom">${esc(c.name)}</span>
+        <span style="font-family:ui-monospace,monospace;font-size:12px;font-weight:600;color:var(--text)">${esc(c.base_url)}</span>
+        <span class="hint" title="${esc(c.api_key || '')}">[${esc(keyMask)}]</span>
+        ${offTag}
+        <button class="btn small" data-test-custom="${i}">测试连通</button>
+        <button class="btn small" data-toggle-custom="${i}">${isOff ? "启用" : "停用"}</button>
+        <button class="icon-btn" data-del-custom="${i}" title="删除该渠道">🗑</button>
+      </div>
+
+      <div class="custom-models-box">
+        ${tableHtml}
+        <div class="custom-model-add-row">
+          <input class="input" data-m-id="${i}" placeholder="模型 ID" style="flex:1;min-width:110px">
+          <input class="input" data-m-ctx="${i}" placeholder="上下文(如 1M)" style="width:90px;flex-shrink:0" value="1M">
+          <input class="input" data-m-out="${i}" placeholder="输出(如 64k)" style="width:80px;flex-shrink:0" value="64k">
+          <input class="input" data-m-eff="${i}" placeholder="思考档位" style="width:110px;flex-shrink:0">
+          <label class="hint" style="display:inline-flex;align-items:center;gap:2px;cursor:pointer;white-space:nowrap;margin:0 1px"><input type="checkbox" data-m-img="${i}" checked>识图</label>
+          <label class="hint" style="display:inline-flex;align-items:center;gap:2px;cursor:pointer;white-space:nowrap;margin:0 1px"><input type="checkbox" data-m-rsn="${i}" checked>思考</label>
+          <label class="hint" style="display:inline-flex;align-items:center;gap:2px;cursor:pointer;white-space:nowrap;margin:0 1px"><input type="checkbox" data-m-tools="${i}" checked>工具</label>
+          <button class="btn small icon-btn" data-add-model="${i}" style="font-size:15px;width:32px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0" title="添加模型">➕</button>
+        </div>
+      </div>
+    </div>`;
+  }).join("");
+
+  $("customChList").innerHTML = cards || `<div class="hint">（暂无自定义渠道，请先在下方输入渠道标识、地址与 API 密钥添加渠道）</div>`;
+  $("customChErr").textContent = "";
+  $("customChOk").textContent = "";
+}
+
+async function saveCustomChannels() {
+  try {
+    await api("/api/config/custom_channels", { channels: editCustomChannels });
+    toast("自定义渠道已保存（热生效）");
+    $("customChErr").textContent = "";
+    $("customChOk").textContent = "渠道及模型配置已成功保存并立即生效";
+    loadState();
+  } catch (e) {
+    $("customChErr").textContent = e.message;
+    $("customChOk").textContent = "";
+  }
+}
+
+// ---------- 思考强度注入（设置弹层：客户端未传 reasoning_effort 时按模型注入档位） ----------
+// effRules 编辑态副本（openSettings 时从 state.reasoning_efforts 拷贝，`*` 全局默认
+// 单独走「全局默认」输入行；保存成功后由 loadState 刷新）。
+let effRules = [];
+
+// renderEffList 渲染模型档位编辑区：每条映射一行（模型 → 档位 ＋ 🗑）。
+// 模型 ID 列显式 width:auto：本行复用了 .lbl.wide，而该类带定宽 width:90px；
+// 同时给定宽与 max-width 时实际宽度取二者较小值 ⇒ 只写 max-width 不生效，
+// 长模型名会被截到 90px（PR 前的实际表现）。
+function renderEffList() {
+  const rows = effRules.map((r, i) =>
+    `<div class="row proxy-row">
+      <span class="lbl wide" style="width:auto;max-width:340px;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,monospace" title="${esc(r.model)}">${esc(r.model)}</span>
+      <span style="margin:0 4px">→</span>
+      <span style="flex:1;font-family:ui-monospace,monospace">${esc(r.effort)}</span>
+      <button class="icon-btn" data-del-eff="${i}" title="删除该映射">🗑</button>
+    </div>`
+  ).join("");
+  $("effList").innerHTML = rows || `<div class="hint">（暂无模型档位——未配置的请求不注入）</div>`;
+  $("effErr").textContent = "";
+}
+
+async function saveReasoningEfforts() {
+  try {
+    const efforts = {};
+    const g = $("effGlobalInput").value.trim();
+    if (g) efforts["*"] = g;
+    for (const r of effRules) efforts[r.model] = r.effort;
+    await api("/api/config/reasoning_efforts", { efforts });
+    toast("思考强度已保存（热生效）");
+    $("effErr").textContent = "";
+    loadState();
+  } catch (e) { $("effErr").textContent = e.message; }
 }
 
 // ---------- 设置弹层（统一配置：监听/API-Key/签到/自启/模型路由/备用上游通道） ----------
@@ -1424,6 +1678,16 @@ function openSettings() {
   fbRules = JSON.parse(JSON.stringify(state.model_fallback || []));
   renderFbList();
   $("fbFromInput").value = ""; $("fbToInput").value = "";
+  // 思考强度注入（`*` 全局默认单独回显到「全局默认」行）
+  const effs = state.reasoning_efforts || {};
+  effRules = Object.entries(effs).filter(([k]) => k !== "*").map(([model, effort]) => ({ model, effort }));
+  $("effGlobalInput").value = effs["*"] || "";
+  renderEffList();
+  $("effModelInput").value = ""; $("effEffortInput").value = "";
+  // 自定义渠道
+  editCustomChannels = JSON.parse(JSON.stringify(state.custom_channels || []));
+  renderCustomChList();
+  $("inCustomName").value = ""; $("inCustomURL").value = ""; $("inCustomKey").value = "";
   // 自动签到 + 开机自启 + 临期阈值
   $("chkAutostart").checked = !!state.autostart;
   $("selExpiring").value = String(state.expiring_days || 1);
@@ -1453,6 +1717,8 @@ function validateBackupProxy() {
 // testOczenKey 「测试」按钮：用输入框当前的候选 key（含脱敏值/空）调后端实测。
 // 后端逻辑：候选 key 临时写入渠道 client → big-pickle 发最小对话 → 200/429 均算通过
 // （200 = 配额正常；429 = 连通但匿名共享配额限流，属预期现象）；测试后恢复配置原值。
+// 与真实对话同源（issue #117）：直连被地区拒时后端会自动改走备用通道，
+// via_backup 标出答复来自哪个出口——否则用户配了代理点测试仍看到 403 会误以为功能没生效。
 async function testOczenKey() {
   const btn = $("btnOczenTest");
   if (btn.disabled) return;
@@ -1464,11 +1730,14 @@ async function testOczenKey() {
     let k = $("oczenKeyInput").value.trim();
     if (k.includes("…")) k = ""; // 脱敏形态 = 未改动，用当前配置值测
     const r = await api("/api/config/oczen_test", { api_key: k });
+    const via = r.via_backup ? "经备用通道" : "直连";
     if (r.ok) {
-      toast(r.status === 200 ? "✓ OpenCodeZen 凭证可用（200）" : "✓ 连通正常（429 匿名限流，属预期）");
+      toast(r.status === 200 ? `✓ OpenCodeZen 凭证可用（200，${via}）` : `✓ 连通正常（429 匿名限流，属预期，${via}）`);
     } else {
       const brief = (r.body || r.error || "").slice(0, 90).replace(/\s+/g, " ");
-      toast(`✗ 测试失败 HTTP ${r.status}：${brief}`);
+      // 403 且经直连 = 最可能是地区限制，而备用通道未配置/未生效：给出可行动提示
+      const hint = (!r.via_backup && r.status === 403) ? "（未走备用通道；若已配代理仍为直连，说明本次不是地区拒绝或备用链路拨不动，详见日志）" : "";
+      toast(`✗ 测试失败 HTTP ${r.status}${hint}：${brief}`);
     }
   } catch (e) {
     toast("✗ 测试失败：" + e.message);
@@ -1541,6 +1810,11 @@ async function saveSettings() {
       await api("/api/config/loop_guard", { on: loopGuardOn });
     } catch (e) { toast(e.message); return; }
   }
+
+  // 4.6) 自定义渠道（R66）
+  try {
+    await api("/api/config/custom_channels", { channels: editCustomChannels });
+  } catch (e) { toast(e.message); return; }
 
   // 5) API-Key（最后保存：改 Key 可能影响当前会话的后续请求）
   try {
@@ -1718,6 +1992,7 @@ function bind() {
   $("btnAddCline").onclick = () => promptLogin("cline");
   $("btnClineSubmit").onclick = submitClineKey;
   $("btnClineCancel").onclick = () => $("clineOverlay").classList.add("hidden");
+  $("btnAddOfficeAce").onclick = () => promptLogin("officeace");
   $("btnCheckinAll").onclick = checkinAll;
   $("btnRefreshAll").onclick = refreshAll;
   $("btnAddTime").onclick = addTime;
@@ -1726,6 +2001,11 @@ function bind() {
   $("btnRefreshFees").onclick = refreshFees;
   // 模型查找面板（纯前端）：入口按钮 + 关闭 + 输入即过滤 + 结果点击复制完整 ID。
   $("btnModelSearch").onclick = openModelSearch;
+  // 设置弹层内「模型降级链 / 思考强度」标题右侧的查找入口：与首页共用同一套弹层与渲染，
+  // 故只做入口接线（这些按钮在动态渲染的配置区之外，属静态 DOM，用属性选择器统一绑定）。
+  for (const el of document.querySelectorAll("[data-model-search]")) {
+    el.onclick = openModelSearch;
+  }
   $("modelSearchOverlay").onclick = (e) => { if (e.target === $("modelSearchOverlay")) closeModelSearch(); };
   $("modelSearchInput").oninput = (e) => renderModelSearch(e.target.value);
   $("modelSearchInput").onkeydown = (e) => { if (e.key === "Escape") closeModelSearch(); };
@@ -1815,9 +2095,11 @@ function bind() {
       renderFbList();
     }
   });
-  // 行内备胎输入框回车 = 追加到该规则（事件委托 keydown）
+  // 行内备胎输入框回车 = 追加到该规则（事件委托 keydown）；主模型输入框回车 = blur 确认
   $("fbList").addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || !e.target.classList.contains("fb-to-add")) return;
+    if (e.key !== "Enter") return;
+    if (e.target.classList.contains("fb-from-edit")) { e.target.blur(); return; }
+    if (!e.target.classList.contains("fb-to-add")) return;
     const i = +e.target.dataset.addIdx;
     const [tos, err] = parseModelList(e.target.value);
     if (err) { $("fbErr").textContent = err; return; }
@@ -1825,6 +2107,210 @@ function bind() {
     fbRules[i].to.push(...tos.filter((t) => t !== fbRules[i].from && !fbRules[i].to.includes(t)));
     renderFbList();
   });
+  // 行内主模型 ID 编辑：change（失焦/回车后 blur）提交——形态校验 + 主模型唯一性校验，
+  // 失败回滚输入框；成功写回 fbRules 并滤掉与新 from 自环的备胎，重渲染刷新 title。
+  $("fbList").addEventListener("change", (e) => {
+    if (!e.target.classList.contains("fb-from-edit")) return;
+    const i = +e.target.dataset.editIdx;
+    const from = String(e.target.value || "").trim();
+    const cur = fbRules[i].from;
+    if (!from || from === cur) { e.target.value = cur; return; }
+    if (!/^[^/]+\/.+/.test(from)) { $("fbErr").textContent = `主模型 ${from} 需为 channel/model 形式（如 workbuddyai/deepseek-v4.1-flash）`; e.target.value = cur; return; }
+    if (fbRules.some((r, k) => k !== i && r.from === from)) { $("fbErr").textContent = `主模型 ${from} 已有规则（每个主模型只允许一条）`; e.target.value = cur; return; }
+    fbRules[i].from = from;
+    fbRules[i].to = fbRules[i].to.filter((t) => t !== from);
+    renderFbList();
+  });
+
+  // 思考强度：添加映射 / 保存 / 列表内删除 / 回车添加
+  $("btnEffAdd").onclick = () => {
+    const model = $("effModelInput").value.trim();
+    const effort = $("effEffortInput").value.trim();
+    if (!model) { $("effErr").textContent = "模型 ID 不能为空（全局默认请在上方「全局默认」行填）"; return; }
+    if (model === "*") { $("effErr").textContent = "* 是全局默认专用键，请在上方「全局默认」行填"; return; }
+    if (!effort) { $("effErr").textContent = "思考档位不能为空"; return; }
+    if (effRules.some((r) => r.model === model)) { $("effErr").textContent = `模型 ${model} 已有档位（每个模型只允许一条）`; return; }
+    effRules.push({ model, effort });
+    $("effModelInput").value = ""; $("effEffortInput").value = "";
+    renderEffList();
+  };
+  $("effEffortInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btnEffAdd").onclick(); });
+  $("btnEffSave").onclick = saveReasoningEfforts;
+  $("effList").addEventListener("click", (e) => {
+    const del = e.target.closest("[data-del-eff]");
+    if (del) {
+      effRules.splice(+del.dataset.delEff, 1);
+      renderEffList();
+    }
+  });
+
+  // 自定义渠道（R66）：测试、停用/启用、删除、添加、保存
+  $("customChList").addEventListener("click", async (e) => {
+    const testBtn = e.target.closest("[data-test-custom]");
+    if (testBtn) {
+      const idx = +testBtn.dataset.testCustom;
+      const ch = editCustomChannels[idx];
+      if (!ch) return;
+      testBtn.disabled = true;
+      const oldText = testBtn.textContent;
+      testBtn.textContent = "测试中…";
+      $("customChErr").textContent = "";
+      $("customChOk").textContent = "";
+      try {
+        // name + base_url + api_key（回显态可能是脱敏值）一起发：后端按 name 找回真实密钥，
+        // 否则未改动过的渠道点测试会恒报 401（同 #117 的「探针没走同一条链路」）。
+        const res = await api("/api/config/custom_channel_test", { name: ch.name, base_url: ch.base_url, api_key: ch.api_key });
+        if (res.ok) {
+          toast(`[${ch.name}] 连接成功！拉取到 ${res.models?.length || 0} 个模型`);
+          $("customChOk").textContent = `[${ch.name}] 连接成功，模型: ${(res.models || []).slice(0, 6).join(", ")}${res.models?.length > 6 ? '…' : ''}`;
+        } else {
+          $("customChErr").textContent = `[${ch.name}] 测试失败：${res.error}`;
+        }
+      } catch (err) {
+        $("customChErr").textContent = `[${ch.name}] 测试失败：${err.message}`;
+      } finally {
+        testBtn.disabled = false;
+        testBtn.textContent = oldText;
+      }
+      return;
+    }
+    const toggleBtn = e.target.closest("[data-toggle-custom]");
+    if (toggleBtn) {
+      const idx = +toggleBtn.dataset.toggleCustom;
+      if (editCustomChannels[idx]) {
+        const cur = editCustomChannels[idx].enabled !== false;
+        editCustomChannels[idx].enabled = !cur;
+        renderCustomChList();
+      }
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-custom]");
+    if (delBtn) {
+      const idx = +delBtn.dataset.delCustom;
+      editCustomChannels.splice(idx, 1);
+      renderCustomChList();
+      return;
+    }
+    const delModelLink = e.target.closest("[data-del-model]");
+    if (delModelLink) {
+      const [i, j] = delModelLink.dataset.delModel.split(":").map(Number);
+      if (editCustomChannels[i] && editCustomChannels[i].models) {
+        editCustomChannels[i].models.splice(j, 1);
+        renderCustomChList();
+      }
+      return;
+    }
+    const addModelBtn = e.target.closest("[data-add-model]");
+    if (addModelBtn) {
+      const idx = +addModelBtn.dataset.addModel;
+      const ch = editCustomChannels[idx];
+      if (!ch) return;
+      const idInp = document.querySelector(`[data-m-id="${idx}"]`);
+      const ctxInp = document.querySelector(`[data-m-ctx="${idx}"]`);
+      const outInp = document.querySelector(`[data-m-out="${idx}"]`);
+      const effInp = document.querySelector(`[data-m-eff="${idx}"]`);
+      const imgInp = document.querySelector(`[data-m-img="${idx}"]`);
+      const rsnInp = document.querySelector(`[data-m-rsn="${idx}"]`);
+      const toolsInp = document.querySelector(`[data-m-tools="${idx}"]`);
+
+      const mid = idInp ? idInp.value.trim() : "";
+      if (!mid) {
+        $("customChErr").textContent = "请填入模型 ID";
+        return;
+      }
+      ch.models = ch.models || [];
+      if (ch.models.some((m) => (typeof m === "string" ? m : m.id) === mid)) {
+        $("customChErr").textContent = `该渠道下已存在模型 ${mid}`;
+        return;
+      }
+      // 上下文/输出支持 k、M 单位（如 1M / 64k），未填时分别以 1M / 64k 兜底
+      const ctx = parseTokens(ctxInp ? ctxInp.value : "", 1000000);
+      const maxTok = parseTokens(outInp ? outInp.value : "", 64000);
+      const effRaw = effInp ? effInp.value.trim() : "";
+      const efforts = effRaw ? effRaw.split(/[,，\s]+/).filter(Boolean) : [];
+      const hasRsn = rsnInp ? rsnInp.checked : true;
+      const hasImg = imgInp ? imgInp.checked : true;
+      const hasTools = toolsInp ? toolsInp.checked : true;
+
+      ch.models.push({
+        id: mid,
+        context_window: ctx,
+        max_tokens: maxTok,
+        supports_images: hasImg,
+        supports_reasoning: hasRsn,
+        supports_tools: hasTools,
+        reasoning_efforts: efforts,
+        default_reasoning_effort: efforts[0] || (hasRsn ? "high" : ""),
+      });
+      renderCustomChList();
+      $("customChErr").textContent = "";
+      $("customChOk").textContent = `已添加模型 [${mid}]，点击「保存全部配置」生效`;
+      return;
+    }
+  });
+
+  // 模型添加输入框回车快捷添加（整行任一输入框回车 = 点 ➕）
+  $("customChList").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const addBtn = e.target.closest(".custom-model-add-row")?.querySelector("[data-add-model]");
+    if (addBtn) { e.preventDefault(); addBtn.click(); }
+  });
+
+  $("btnCustomTest").onclick = async () => {
+    const u = $("inCustomURL").value.trim();
+    const k = $("inCustomKey").value.trim();
+    const name = $("inCustomName").value.trim().toLowerCase();
+    if (!u) {
+      $("customChErr").textContent = "请先填入 Base URL";
+      $("customChOk").textContent = "";
+      return;
+    }
+    const btn = $("btnCustomTest");
+    btn.disabled = true;
+    const old = btn.textContent;
+    btn.textContent = "测试中…";
+    $("customChErr").textContent = "";
+    $("customChOk").textContent = "";
+    try {
+      const res = await api("/api/config/custom_channel_test", { name, base_url: u, api_key: k });
+      if (res.ok) {
+        toast(`连接成功！拉取到 ${res.models?.length || 0} 个模型`);
+        $("customChOk").textContent = `连接成功，发现模型: ${(res.models || []).slice(0, 8).join(", ")}${res.models?.length > 8 ? '…' : ''}`;
+      } else {
+        $("customChErr").textContent = `测试失败：${res.error}`;
+      }
+    } catch (err) {
+      $("customChErr").textContent = `测试失败：${err.message}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  };
+
+  $("btnCustomAdd").onclick = () => {
+    const name = $("inCustomName").value.trim().toLowerCase();
+    const url = $("inCustomURL").value.trim();
+    const key = $("inCustomKey").value.trim();
+    if (!name) { $("customChErr").textContent = "请填入渠道标识"; $("customChOk").textContent = ""; return; }
+    if (!/^[a-zA-Z0-9_\-]+$/.test(name)) { $("customChErr").textContent = "渠道标识仅允许字母、数字、下划线、短横线"; $("customChOk").textContent = ""; return; }
+    // 与内建渠道/上游命名空间同名时两层会指向不同 Runtime，后端也会拒；此处先给即时反馈。
+    if (RESERVED_CHANNEL_NAMES.has(name)) { $("customChErr").textContent = `渠道标识 ${name} 与内建渠道同名，请另取一个`; $("customChOk").textContent = ""; return; }
+    if (!url) { $("customChErr").textContent = "请填入 Base URL"; $("customChOk").textContent = ""; return; }
+    if (editCustomChannels.some(c => c.name.toLowerCase() === name)) {
+      $("customChErr").textContent = `已存在同名渠道 ${name}`;
+      $("customChOk").textContent = "";
+      return;
+    }
+    editCustomChannels.push({ name, base_url: url, api_key: key, models: [], enabled: true });
+    renderCustomChList();
+    $("inCustomName").value = "";
+    $("inCustomURL").value = "";
+    $("inCustomKey").value = "";
+    $("customChErr").textContent = "";
+    $("customChOk").textContent = `已创建渠道 [${name}]，现在可在其下方配置模型 ID、上下文大小、思考等级与能力`;
+  };
+
+  $("btnCustomSave").onclick = saveCustomChannels;
 
   // 点击弹层空白处关闭
   $("settingsOverlay").onclick = (e) => { if (e.target === $("settingsOverlay")) closeSettings(); };
@@ -2446,7 +2932,7 @@ function renderLogs(rows) {
   $("stLogs").innerHTML = rows.length ? h : `<tr><td class="st-empty">暂无请求</td></tr>`;
 }
 
-// ---------- 降级记录（主模型全冷切备胎的事件流；无事件整块隐藏） ----------
+// ---------- 降级记录（原模型无可用账号切备胎的事件流；无事件整块隐藏） ----------
 // fmtFbDur 秒数 → 紧凑文案（"42 秒" / "3 分 12 秒" / "1 时 02 分"）
 function fmtFbDur(sec) {
   sec = Math.max(0, Math.floor(sec));
@@ -2461,7 +2947,7 @@ function renderFallbacks(evs) {
   block.hidden = false; // 常显：让用户随时知道有这个区块；无事件显示占位行
   const $t = $("stFbs");
   if (!evs.length) {
-    $t.innerHTML = `<tr><td class="st-empty">暂无降级记录——主模型全冷切备胎时这里会出现事件（降级/恢复时刻与持续时长）</td></tr>`;
+    $t.innerHTML = `<tr><td class="st-empty">暂无降级记录——原模型无可用账号切备胎时这里会出现事件（降级/恢复时刻与持续时长）</td></tr>`;
     return;
   }
   let h = `<tr><th>#</th><th>降级时间</th><th>原模型</th><th></th><th>备胎</th><th>恢复</th><th>持续</th></tr>`;

@@ -96,7 +96,8 @@ const patched =
       { model: "deepseek-v4", priced: false, rate: 0, free: false, has_context: false },
       { model: "muse-free", priced: true, rate: 0, free: true, has_context: true, context_window: 128000 },
     ] },
-    // 溢出场景：另 12 个 qwen* 模型，与 qodercn/qwen3.8-flash 合并共 13 条命中 > 上限 12
+    // 溢出场景：另 12 个 qwen* 模型，与 qodercn/qwen3.8-flash 合并共 13 条命中，
+    // 用于验证「命中数超过旧上限 12」时仍全量渲染（结果不再截断，改由列表滚动展示）
     { channel: "loomy", models: Array.from({ length: 12 }, (_, i) =>
       ({ model: `qwen-bulk-${i}`, priced: true, rate: 0.1, free: false, has_context: false })) },
     // 上游 ID 自带命名空间的渠道（cline 免费档）：完整 ID 取服务端给的 id
@@ -105,7 +106,7 @@ const patched =
       { model: "cline-free/mimo-v2.6-flash", id: "cline-free/mimo-v2.6-flash", priced: true, rate: 0, free: true, has_context: true, context_window: 1000000 },
     ] },
   ] }) + ";"
-  + "\n; globalThis.__T = { renderAccounts, renderSummary, loadStats, renderStats, renderPlatformTable, renderRotation, renderExpiry, renderModels, renderLogs, renderAbnormal, renderFallbacks, renderAppLog, handleToasts, renderModelSearch, collectAllModels, cacheCell, renderUsageCacheCard, renderModelTable, renderUsage, renderFees };";
+  + "\n; globalThis.__T = { renderAccounts, renderSummary, loadStats, renderStats, renderPlatformTable, renderRotation, renderExpiry, renderModels, renderLogs, renderAbnormal, renderFallbacks, renderEffList, renderAppLog, handleToasts, renderModelSearch, collectAllModels, cacheCell, renderUsageCacheCard, renderModelTable, renderUsage, renderFees };";
 
 new Function("document", "window", "localStorage", "fetch", "location", "navigator", patched)(
   document,
@@ -143,8 +144,8 @@ check("汇总可用 = 2050+2686 = 4736", sum.includes("4,736"), sum.slice(0, 160
 check("汇总临期 = 100", sum.includes("临期100"));
 check("汇总含合计", sum.includes("合计"));
 
-// ---- 场景 2.5：模型查找面板（纯前端过滤，固定高度/限量/超出提示） ----
-// 假缓存共 17 个模型：qodercn 2 + workbuddy 2 + loomy 12 + cline 1（含 13 个 qwen* 用于溢出断言）
+// ---- 场景 2.5：模型查找面板（纯前端过滤，全量渲染 + 列表滚动） ----
+// 假缓存共 17 个模型：qodercn 2 + workbuddy 2 + loomy 12 + cline 1（含 13 个 qwen* 用于滚动断言）
 check("collectAllModels 展平全渠道 17 个模型", T.collectAllModels().length === 17, `实际 ${T.collectAllModels().length}`);
 check("collectAllModels 完整 ID = 渠道/裸名", T.collectAllModels()[0].full === "qodercn/qwen3.8-flash");
 // 上游 ID 自带命名空间（cline-free/*）时完整 ID = 上游 ID 原样（服务端 m.id 同源），
@@ -162,17 +163,17 @@ check("档位 title 含默认档", msHtml.includes("默认 high"));
 check("底部提示共 N 个匹配", /共 1 个匹配/.test(document.getElementById("modelSearchFoot").textContent));
 T.renderModelSearch("");
 msHtml = document.getElementById("modelSearchList").innerHTML;
-check("空关键字受上限约束只列 12 条", (msHtml.match(/class="ms-row"/g) || []).length === 12, `实际 ${(msHtml.match(/class="ms-row"/g) || []).length}`);
-check("空关键字提示可输关键字缩小范围", /输入关键字可缩小范围/.test(document.getElementById("modelSearchFoot").textContent), document.getElementById("modelSearchFoot").textContent);
+check("空关键字全量列出 17 条（不再截断）", (msHtml.match(/class="ms-row"/g) || []).length === 17, `实际 ${(msHtml.match(/class="ms-row"/g) || []).length}`);
+check("空关键字提示共 N 个匹配", /共 17 个匹配/.test(document.getElementById("modelSearchFoot").textContent), document.getElementById("modelSearchFoot").textContent);
 check("免费模型显示 Free", msHtml.includes("Free"));
 check("未定价模型显示 unknown", msHtml.includes("unknown"));
 T.renderModelSearch("zzz-none");
 check("无匹配时提示无匹配", /无匹配/.test(document.getElementById("modelSearchList").innerHTML));
-// 限量：13 个 qwen* 命中 > 上限 12 → 只渲染 12 条，底部提示还有未显示
+// 全量：13 个 qwen* 命中全部渲染（列表可滚动查看，不再截断到 12 条）
 T.renderModelSearch("qwen");
 msHtml = document.getElementById("modelSearchList").innerHTML;
-check("超上限时只渲染 12 条", (msHtml.match(/class="ms-row"/g) || []).length === 12, `实际 ${(msHtml.match(/class="ms-row"/g) || []).length}`);
-check("超上限时底部提示未显示数量", /还有 1 个未显示/.test(document.getElementById("modelSearchFoot").textContent), document.getElementById("modelSearchFoot").textContent);
+check("超 12 条时全量渲染 13 条", (msHtml.match(/class="ms-row"/g) || []).length === 13, `实际 ${(msHtml.match(/class="ms-row"/g) || []).length}`);
+check("命中数超出时底部提示共 N 个匹配", /共 13 个匹配/.test(document.getElementById("modelSearchFoot").textContent), document.getElementById("modelSearchFoot").textContent);
 
 // ---- 场景 2.7：费率表思考档位标记（issue #96，与 /v1/models + /api/fees 同源） ----
 T.renderFees({ channels: [
@@ -413,9 +414,32 @@ for (const [label, re] of uniq) {
     ["备用上游通道入口在位（单一输入 + 生效位回显 + 保存走 /api/config/proxy）",
       html.includes('id="backupProxyInput"') && html.includes('id="backupProxyState"')
         && raw.includes('"/api/config/proxy"') && raw.includes("backup_proxy_active")],
+    // issue #117：面板「测试」按钮原先直连上游（实际对话走备用通道），用户配了代理点测试
+    // 仍看到 403 且无从判断代理是否生效。现已与真实对话同源，并把出口（直连/备用）如实展示。
+    ["OC Zen 测试按钮展示出口（直连/备用）——后端同源编排 + 前端读 via_backup",
+      raw.includes("via_backup") && raw.includes("经备用通道")],
+    ["hint 写明测试与真实对话同源（否则用户仍会误读 403）",
+      html.includes("与真实对话同源") && html.includes("自动改走备用通道")],
     ["旧「每渠道代理」输入表已清除（R57：不再有 PROXY_CHANNELS / proxyList）",
       !raw.includes("PROXY_CHANNELS") && !html.includes('id="proxyList"') && !raw.includes("/api/config/proxies")],
     ["style.css 有 cline 渠道色", css.includes(".badge.cline") && css.includes(".btn.primary.alt.cline")],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+
+// ---- 小浣熊签到接线（R65）----
+// 与 R34/R41 同族：签到接入横跨「渠道实现 + 调度器配置 + noExplicitCheckin + 前端集合」四处，
+// 漏任意一处都**不报错**——只表现为「按钮是灰的」或「定时不跑」，极难发现，故在此静态锁住。
+// （渠道实现与调度器配置由 Go 侧锁：internal/raccoon/checkin_test.go、internal/app 的 noExplicitCheckin 断言。）
+{
+  const need = [
+    ["raccoon 不在无签到集合（否则手动按钮永久置灰、批量签到静默跳过）",
+      !/NO_EXPLICIT_CHECKIN[^)]*"raccoon"/.test(raw)],
+    ["raccoon 仍保留渠道名/样式登记（防止误删）",
+      /raccoon: "小浣熊"/.test(raw) && /raccoon: "raccoon"/.test(raw)],
   ];
   for (const [label, pass] of need) {
     console.log(`  ${pass ? "✅" : "❌"} ${label}`);
@@ -489,8 +513,154 @@ for (const [label, re] of uniq) {
     ["已恢复事件渲染恢复时刻与持续时长", fbHtml.includes("08:05:12") && fbHtml.includes("4 分 12 秒")],
     ["原/备胎模型与箭头均在行内", fbHtml.includes("workbuddyai/deepseek-v4.1-flash") && fbHtml.includes("→")],
     ["空事件常显占位说明（不整块隐藏）", (T.renderFallbacks([]), nodes["stFbs"].innerHTML.includes("暂无降级记录"))],
+    ["行内主模型 ID 是可编辑输入框（fb-from-edit + data-edit-idx）", raw.includes('fb-from-edit') && raw.includes('data-edit-idx')],
+    ["行内主模型编辑有 change 提交接线（校验+回滚）", raw.includes('classList.contains("fb-from-edit")') && raw.includes("已有规则（每个主模型只允许一条）")],
+    // PR #127（R54 触发判据扩展）：文案必须覆盖「整渠道全灭」而非只说「模型全冷」，
+    // 否则用户在渠道全灭时看到 503 会以为降级链没配好。
+    ["降级链 hint 写明两种触发形态（模型全冷 / 整渠道全灭）",
+      /无账号可承载[\s\S]{0,120}整渠道/.test(html)],
+    ["降级记录区块标题不再写死「主模型全冷」", !html.includes("主模型全冷切备胎")],
   ];
   for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+
+// ---- 思考强度注入（issue #96）：设置弹层接线与三态语义文案 ----
+// 与降级链同族：「后端有端点、面板没接线」不报错不崩溃，只表现为配不了
+// 档位 / 配了不生效，故把编辑区、建议集与接线一并锁死。
+{
+  const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  const need = [
+    ["设置弹层有思考强度编辑区（全局默认行 + 映射列表 + 输入行）",
+      html.includes('id="effGlobalInput"') && html.includes('id="effList"') && html.includes('id="effModelInput"') && html.includes('id="effEffortInput"') && html.includes('id="btnEffAdd"') && html.includes('id="btnEffSave"')],
+    ["档位建议集 datalist = none/low/medium/high/max（哑管道：输入框仍可自由输入）",
+      /<datalist id="effortDatalist">[\s\S]*?value="none"[\s\S]*?value="low"[\s\S]*?value="medium"[\s\S]*?value="high"[\s\S]*?value="max"/.test(html)
+      && html.includes('list="effortDatalist"')],
+    ["hint 含三态语义（未带才注入 / 显式传不覆盖 / 回退全局默认）",
+      html.includes("客户端请求<b>未带</b>") && html.includes("一律不覆盖") && html.includes("精确未命中回退全局默认")],
+    ["hint 含 channel/model 格式与 TraeWork 无效说明",
+      html.includes("channel/model") && html.includes("TraeWork 渠道协议无 reasoning 注入点")],
+    ["app.js 接线添加/保存按钮", raw.includes('$("btnEffAdd").onclick') && raw.includes('$("btnEffSave").onclick')],
+    ["app.js 调 POST /api/config/reasoning_efforts", raw.includes('"/api/config/reasoning_efforts"')],
+    ["openSettings 从 state.reasoning_efforts 初始化且 `*` 分离到全局默认行",
+      /effRules = Object\.entries\(effs\)\.filter\(\(\[k\]\) => k !== "\*"\)/.test(raw) && raw.includes('effs["*"] || ""')],
+    ["重复模型拒绝（每个模型只允许一条）", raw.includes("已有档位（每个模型只允许一条）")],
+    ["模型行拒绝 `*`（全局默认专用键另有入口）", raw.includes("* 是全局默认专用键")],
+    ["renderEffList 空态占位常显（未配置 = 不注入，不整块隐藏）",
+      (T.renderEffList(), nodes["effList"].innerHTML.includes("暂无模型档位"))],
+    ["renderEffList 模型 ID 列显式 width:auto（.lbl.wide 的 90px 定宽会压掉 max-width）",
+      /class="lbl wide" style="width:auto;max-width:340px/.test(raw)],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+
+// ---- 设置弹层内的模型查找入口（模型降级链 / 思考强度标题右侧）----
+// 与 R34/R41 同族：「按钮存在但没接线」不报错，只表现为点了没反应，故静态锁住。
+{
+  const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../cmd/wild-work/web/style.css", import.meta.url), "utf8");
+  const need = [
+    ["两处 cfg-heading 各带一个 data-model-search 查找按钮",
+      (html.match(/data-model-search/g) || []).length === 2],
+    ["按钮文案含「🔍 查询模型」（与首页纯图标入口区分）",
+      (html.match(/🔍 查询模型/g) || []).length === 2],
+    ["模型降级链标题右侧有查找入口", /模型降级链[\s\S]{0,80}data-model-search/.test(html)],
+    ["思考强度标题右侧有查找入口", /思考强度[\s\S]{0,80}data-model-search/.test(html)],
+    ["app.js 统一接线 data-model-search → openModelSearch",
+      /querySelectorAll\("\[data-model-search\]"\)/.test(raw) && raw.includes("el.onclick = openModelSearch")],
+    ["style.css 有 .cfg-search-btn 样式（宽度自适应，与首页 search-btn 同源）",
+      css.includes(".cfg-heading .cfg-search-btn")],
+    // 只断言选择器存在会给假绿：本按钮带 .icon-btn（width:30px 纯图标尺寸），
+    // 规则里漏写 width 时标签会挣出边框盒（实测 30px 盒 / 68px 文字 / overflow 默认 visible）。
+    ["该规则显式声明 width:auto（覆盖 .icon-btn 的 30px）",
+      /\.cfg-heading \.cfg-search-btn \{[^}]*\bwidth:\s*auto/.test(css)],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+
+// ---- 自定义渠道（R66）：设置面板接线与样式 ----
+{
+  const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../cmd/wild-work/web/style.css", import.meta.url), "utf8");
+  const need = [
+    ["设置弹层有自定义渠道编辑区", html.includes('id="customChList"') && html.includes('id="inCustomName"') && html.includes('id="inCustomURL"')],
+    ["app.js 接线自定义渠道测试/添加/保存按钮", raw.includes('$("btnCustomTest").onclick') && raw.includes('$("btnCustomAdd").onclick') && raw.includes('$("btnCustomSave").onclick')],
+    ["app.js 调 POST /api/config/custom_channels", raw.includes('"/api/config/custom_channels"')],
+    ["app.js 调 POST /api/config/custom_channel_test", raw.includes('"/api/config/custom_channel_test"')],
+    ["openSettings 从 state.custom_channels 初始化编辑态", /editCustomChannels = JSON\.parse\(JSON\.stringify\(state\.custom_channels \|\| \[\]\)\)/.test(raw)],
+    // 内建同名拒绝（R66）：前后端各自守一道——前端给即时反馈，后端 Validate 会拒。
+    ["前端有内建渠道名保留集（防与内建同名）", raw.includes("RESERVED_CHANNEL_NAMES") && raw.includes('"workbuddy"') && raw.includes('"cline-free"')],
+    ["后端拒绝内建同名的文案已在 hint 写清", html.includes("不得与内建渠道同名")],
+    // 测试按钮必须带 name（否则脱敏回显态的 api_key 无法在后端找回真实密钥，恒 401）
+    ["自定义渠道测试请求携带 name（后端子据以找回被脱敏的真实 api_key）",
+      /custom_channel_test[\s\S]{0,90}name[:,]/.test(raw)],
+    ["style.css 有自定义渠道徽章颜色", css.includes(".badge.custom")],
+    // 悬空 DOM 引用检测（本轮实测踩坑）：app.js 里 $("x") 指向的 id 必须在 index.html 存在，
+    // 否则 openSettings() 直接抛 TypeError: Cannot set properties of null 导致弹层打不开——
+    // 不报错到日志、静态检查也全绿，属 R34/R41 家族的「声明了却没接线」。
+    // 例外：creditTip 由 JS 动态创建（见 newCreditTip），故白名单放行。
+    (() => {
+      const dyn = new Set(["creditTip"]);
+      const ids = new Set([...html.matchAll(/id="([A-Za-z0-9_-]+)"/g)].map((m) => m[1]));
+      const missing = [...new Set([...raw.matchAll(/\$\("([A-Za-z0-9_-]+)"\)/g)].map((m) => m[1]))]
+        .filter((id) => !ids.has(id) && !dyn.has(id));
+      return ["app.js 的 $() DOM 引用无悬空（防 openSettings 抛 TypeError 打不开弹层）", missing.length === 0];
+    })(),
+    // ---- 跟进项（PR #121：自定义渠道 UI 打磨，R66 延续）----
+    ["模型添加按钮为 ➕ emoji（紧凑单行）", raw.includes('data-add-model="${i}"') && raw.includes("➕")],
+    ["上下文/输出输入支持 k/M 单位（parseTokens）", raw.includes("function parseTokens(") && raw.includes("function formatTokenCount(")],
+    ["上下文/输出默认值使用 1M / 64k 单位串", raw.includes('value="1M"') && raw.includes('value="64k"')],
+    ["模型行含工具能力勾选（supports_tools）", raw.includes('data-m-tools="${i}"') && raw.includes("supports_tools: hasTools")],
+    ["模型表格有固定列宽 colgroup（对齐）", raw.includes('<colgroup>') && css.includes("table-layout: fixed")],
+    ["openSettings 不再引用已移除的 inCustomModels", !raw.includes('$("inCustomModels")')],
+    ["模型添加行回车快捷提交", raw.includes("模型添加输入框回车快捷添加")],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+
+// ---- overlay 嵌套完整性（issue #125）----
+// 起因：v2.7.3 的「思考强度」cfg-section 少写一个 </div> ⇒ settingsOverlay 提前“吃掉”
+// 其后的 rename/help/about/modelSearch/**adminLogin** 五个弹层。DOM 上 JS 已去掉 hidden 且
+// display:flex，但父级 settingsOverlay.hidden 为 display:none，子树布局恒 0×0 ⇒ 用户开了
+// admin_password 却看不到登录弹层、点任何按钮无反应，而 JS/后端全都正常（零报错零崩溃）。
+// 与 R34/R41 同族「声明了却没接线」，只是这次是 HTML 结构层面的静默失效，故静态锁住。
+{
+  const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  const opens = (html.match(/<div\b/g) || []).length;
+  const closes = (html.match(/<\/div>/g) || []).length;
+  // 从任一 overlay 起点按花括号/标签配平找到它的匹配 </div>（返回闭合处的下标，找不到返回 -1）。
+  const matchClose = (from) => {
+    let depth = 0;
+    const re = /<div\b|<\/div>/g;
+    re.lastIndex = from;
+    for (let m; (m = re.exec(html)); ) {
+      if (m[0] === "</div>") {
+        if (--depth === 0) return m.index;
+      } else depth++;
+    }
+    return -1;
+  };
+  const start = html.indexOf('id="settingsOverlay"');
+  const closeAt = start < 0 ? -1 : matchClose(html.lastIndexOf("<", start));
+  const adminAt = html.indexOf('id="adminLoginOverlay"');
+  const need2 = [
+    ["index.html 的 <div> 开闭数量配平（少一个 </div> 会把后续弹层全卷进上一层）", opens === closes],
+    ["settingsOverlay 有匹配闭合标签（未闭合即 issue #125 复现）", closeAt >= 0],
+    ["adminLoginOverlay 位于 settingsOverlay **之外**（登录层必须在 body 直系，否则被 hidden 父级压成 0×0）",
+      closeAt > 0 && adminAt > closeAt],
+  ];
+  for (const [label, pass] of need2) {
     console.log(`  ${pass ? "✅" : "❌"} ${label}`);
     if (!pass) failed++;
   }

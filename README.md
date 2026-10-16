@@ -1,6 +1,6 @@
 # wild-work
 
-> 多渠道账号聚合桌面工具——把 WorkBuddy(CodeBuddy) 国内版/国际版、TraeWork、QoderCN、QoderCOM（国际版）、千问办公、MonkeyCode 平台托管模型、小浣熊、Loomy（讯飞）、智谱清言、Cline（官方 API Key 免费池）的多个账号聚合成一个 OpenAI 兼容 API，并额外提供**无需账号**的 OpenCodeZen 匿名免费通道，双击启动，浏览器管理。
+> 多渠道账号聚合桌面工具——把 WorkBuddy(CodeBuddy) 国内版/国际版、TraeWork、QoderCN、QoderCOM（国际版）、千问办公、MonkeyCode 平台托管模型、小浣熊、Loomy（讯飞）、智谱清言、Cline（官方 API Key 免费池）、华为云果办 OfficeAce 的多个账号聚合成一个 OpenAI 兼容 API，并额外提供**无需账号**的 OpenCodeZen 匿名免费通道，双击启动，浏览器管理。
 
 [![GitHub](https://img.shields.io/badge/GitHub-rockswang%2Fworkbuddy--wild-blue)](https://github.com/rockswang/workbuddy-wild)
 
@@ -11,17 +11,19 @@
 - **思考链死循环检测（防癫拦截）**：流式生成中逐帧检测推理复读/空转，命中即中断 SSE 并向客户端返回错误（`code=upstream_reasoning_loop`），由下游 AI 客户端自行重试恢复；不罚账号（模型级问题），默认开启，面板「设置」可关闭
 - **OpenAI 兼容代理**：`/v1/chat/completions`、`/v1/models`，支持流式/非流式，模型前缀路由
 - **错误分类精细化**：区分「请求问题」与「账号问题」——内容拦截/上下文超限不罚号，限流/风控/账号故障分级冷却，429 不再误判余额耗尽；**单账号渠道（OpenCodeZen）例外：任何错误均不冷却**（无号可轮换，惩罚即等于整渠道下线）
-- **十三渠道聚合**：WorkBuddyCN(CodeBuddy) + WorkBuddyAI（国际版） + TraeWork + TraeCode + QoderCN + QoderCOM（国际版） + 千问办公 + MonkeyCode（`monkeycode/*`，平台托管模型） + 小浣熊（`raccoon/*`） + Loomy（讯飞，`loomy/*`） + 智谱清言（`glm/*`，网页版私有接口 + CDP 自动登录） + Cline（`cline/*`，粘贴官方 API Key，只调度免费模型） + OpenCodeZen（`oczen/*`，匿名免费、无需账号），模型前缀路由，粘性路由优先复用账号以提升会话缓存利用率，临期积分优先消耗；旧 Qoder（`qoder/*`）路由保留但已从界面下线
+- **十四渠道聚合**：WorkBuddyCN(CodeBuddy) + WorkBuddyAI（国际版） + TraeWork + TraeCode + QoderCN + QoderCOM（国际版） + 千问办公 + MonkeyCode（`monkeycode/*`，平台托管模型） + 小浣熊（`raccoon/*`） + Loomy（讯飞，`loomy/*`） + 智谱清言（`glm/*`，网页版私有接口 + CDP 自动登录） + Cline（`cline/*`，粘贴官方 API Key，只调度免费模型） + 华为云果办 OfficeAce（`officeace/*`，华为云 AgentArts 模型网关，客户端导入或自助 OAuth 登录） + OpenCodeZen（`oczen/*`，匿名免费、无需账号），模型前缀路由，粘性路由优先复用账号以提升会话缓存利用率，临期积分优先消耗；旧 Qoder（`qoder/*`）路由保留但已从界面下线
+  OfficeAce 支持两条添加路径：面板登录按钮走**自助 OAuth**（华为云授权码 + PKCE + DPoP，跨平台），弹窗里的次按钮「从客户端导入」则读本机已登录的 OfficeAce 桌面端凭据（临时 AK/SK 经 DPAPI 解密，仅 Windows）。对话走不过期的网关 Basic 凭据，每日签到的临时凭据约 2 小时有效，本工具会自动续期。
   小浣熊支持两条添加路径：面板登录按钮走**网页版自动登录**（拉起独立 profile 的浏览器，登录后经 CDP 捕获凭据，跨平台），弹窗里的次按钮「从客户端导入」则复用本机客户端凭据。
   Loomy 为**导入型**渠道（凭据不由本工具登录产生，从**本机已登录的官方客户端**读取；上游无 refresh 端点，session 约 14 天，到期需重新导入）。
   智谱清言为**网页版私有接口**渠道（非开放平台），凭据是浏览器 Cookie 里的 `chatglm_refresh_token`；面板登录按钮走 CDP 自动捕获（独立 profile），新账号须在智谱清言 App 登录一次才发放初始额度。
 - **Cline 免费池**（`cline/*`）：粘贴官方 `sk_` API Key 即用（`app.cline.bot` 自行注册并创建，Key 不过期、不轮换、不与浏览器/客户端互踢）；本渠道**只调度免费模型**，多把 Key 须来自**多个独立账号**（官方额度按账号计，同账号多 Key 共享一份额度，面板会自动识别并提示）
 - **匿名免费通道**（OpenCodeZen）：内置 `public` 凭证即可调用 Zen 上的免费模型（含 `big-pickle`），无需注册/登录；面板固定一个 `[OpenCodeZen] 匿名` 条目（不可增删停用、无签到、积分显示「不适用」）
-- **自动签到**：每日定时签到领额度（Qoder 双区含 10:00–12:00 窗口重试，避免上游活动延迟导致漏领），token 保活，冷却状态机
+- **自动签到**：每日定时签到领额度（Qoder 双区含 10:00–12:00 窗口重试，避免上游活动延迟导致漏领；小浣熊走工作台接口触发**惰性落账**的每日积分，见下），token 保活，冷却状态机
 - **自动领日活奖励**（WorkBuddy 国际版）：定时自动用免费模型对话保活，自动领取每日活跃奖励，无需手动签到
 - **用量与流水统计**：token 流水（渠道×模型）与积分流水（入项/消耗/过期）双口径记账，面板折线图 + 模型用量榜（含**缓存利用率**与**平均速度**列，取自运行统计引擎同源数据）+ 积分流水对账，临期阈值可配；区间（今日/7日）选择**自动记忆**
 - **运行统计面板**（第三 tab）：实时视图——今日签到收入/花费/账号数里程碑、平台概览、使用中接棒（粘性路由）、最近临期与预计作废、模型消耗、请求日志（含 TTFB/吞吐）、异常账号、运行日志，30s 自动刷新；与上面「用量与流水」是**两套并列口径**（各自标注，不做数字对齐）
-- **Web 管理面板**：账号管理（添加/签到/刷新/停用/删除）、积分明细、模型列表和费率、API 配置、统一设置弹层（含**备用上游通道**）；监听非本机地址时强制管理密码登录（HttpOnly cookie 会话）
+- **Web 管理面板**：账号管理（添加/签到/刷新/停用/删除）、积分明细、模型列表和费率、API 配置、统一设置弹层（含**备用上游通道**与**自定义渠道**）；监听非本机地址时强制管理密码登录（HttpOnly cookie 会话）
+- **自定义渠道接入**（`custom_channels`）：在面板设置中接入任意第三方 OpenAI 兼容 API（如官方 StepFun、本地 CLIProxy、DeepSeek 等），通过 `渠道标识/模型名` 统一路由并集中查看用量流水（ledger）与实时运行统计（TTFB、吞吐、请求日志）
 - **系统托盘**：常驻右下角，双击打开面板，右键菜单操作
 - **跨平台**：Windows（完整支持）、macOS（代码已就绪，CI 构建）、Linux（无头模式）
 - **developer→system 角色转换**：自动将下游 Agent 发送的 `<developer>` 角色改写为 `<system>`，避免上游触发内容过滤
@@ -58,6 +60,7 @@
 | [codkeep/MonkeyCodeReverseEngineer](https://github.com/codkeep/MonkeyCodeReverseEngineer) | MonkeyCode 渠道协议对照参考（Apache-2.0） |
 | [xxhhlk/raccoon2api](https://github.com/xxhhlk/raccoon2api) | 小浣熊渠道协议逆向（MIT），raccoon 渠道依据 |
 | [xxhhlk/loomy2api](https://github.com/xxhhlk/loomy2api) | 讯飞 Loomy 渠道协议逆向（MIT），loomy 渠道依据 |
+| [Q-shuang-dot/officeace2api](https://github.com/Q-shuang-dot/officeace2api) | 华为云果办 OfficeAce 渠道协议逆向（MIT），officeace 渠道依据 |
 | [luawei1/cline2api](https://github.com/luawei1/cline2api) | Cline 渠道协议逆向参考（MIT；虽未采用其 WorkOS OAuth 方案，模型/对话协议知识有参考，`recommended-models` free 池机制亦借鉴自其分析） |
 | [donghangxunlang-cmd/dsh-attention-health](https://github.com/donghangxunlang-cmd/dsh-attention-health) | 思考链死循环（发癫）检测算法来源——`lib/guard.js` 的四条复读/空转判据与防误杀护栏（本项目只取死循环检测，健康评估/工作交接/会话日志未采用） |
 | [ttales430/wild-work PR #46](https://github.com/rockswang/wild-work/pull/46) | 智谱清言渠道实现（含 CDP 登录编排） |
@@ -73,7 +76,7 @@
 1. 从 [Releases](https://github.com/rockswang/workbuddy-wild/releases) 下载 `wild-work.exe`
 2. 放到任意目录，双击启动
 3. 右下角出现 W 图标，**双击托盘图标** → 浏览器打开 Web 管理面板
-4. 在面板中点击「+ WorkBuddyCN」/「+ WorkBuddyAI」/「+ TraeWork」/「+ QoderCN」/「+ QoderCOM」/「+ 千问办公」/「+ 智谱清言」添加账号
+4. 在面板中点击「+ WorkBuddyCN」/「+ WorkBuddyAI」/「+ TraeWork」/「+ QoderCN」/「+ QoderCOM」/「+ 千问办公」/「+ 智谱清言」/「+ OfficeAce」添加账号
    （OpenCodeZen 无需添加账号，启动即已就绪；Cline 无需登录流程，直接粘贴 API Key）
 5. 根据下方配置说明接入你的 AI 客户端
 
@@ -364,7 +367,7 @@ curl -X POST "http://127.0.0.1:7863/v1/systemone" \
 - `state` 文本约 32k token 预算（state + questions 共享），英文最强，数学/日期/十六进制请交给代码
 - `choice` 最多 255 个选项，`score` 2~10 级
 - **免费**：`cost:"0"`，实测 0.5~1.3s 完成决策
-- 也可直连上游：`POST https://opencode.ai/zen/v1/systemone` + `Authorization: Bearer public` + OpenCode 伪装头，但本网关已帮你处理了鉴权与伪装
+- 也可直连上游：`POST https://opencode.ai/inference/v1/systemone` + `Authorization: Bearer public` + OpenCode 伪装头，但本网关已帮你处理了鉴权与伪装
 
 > **别拿它当 GPT 用**——把它当成"语义判断 API"：给它状态和选择题，它回概率和置信度，你的代码根据 typed 值做后续决策。
 
@@ -377,6 +380,14 @@ curl -X POST "http://127.0.0.1:7863/v1/systemone" \
   （「＋ 小浣熊」主按钮走**网页版自动登录**：拉起一个独立浏览器窗口，登录后自动捕获凭据；
   次按钮「从客户端导入」则读取本机已登录客户端的凭据，不需要浏览器登录）
   （「＋ Loomy」是**导入**按钮：读取本机已登录客户端的凭据，不需要浏览器登录）
+  （「＋ OfficeAce」主按钮走**自助 OAuth**：拉起华为云授权页，登录后自动捕获凭据；
+  次按钮「从客户端导入」则读取本机已登录 OfficeAce 桌面端的凭据（临时 AK/SK 经 DPAPI 解密，仅 Windows），
+  不需要浏览器登录）
+  - ⚠️ **OfficeAce 关于登录态互踢**：上游刷新时会轮换 refresh_token，若同一账号的凭据被本工具与 OfficeAce 桌面端**共用**，
+  两边会争抢同一个 refresh_token。要两边同时用，请用「浏览器登录」在本工具**单独登录一次**（新建独立链路），而不是从桌面端导入。
+  - ⚠️ **OfficeAce 关于平台限制**：**浏览器登录（自助 OAuth）跨平台**（纯 HTTP + 系统浏览器）；
+  而「从客户端导入」的加密档案解密依赖 **Windows DPAPI**，仅 Windows 可用。
+  两条路径的对话都不受影响（网关 Basic 凭据不过期），但非 Windows 下若不走自助登录，积分/签到会降级。
   - ⚠️ **关于小浣熊登录态互踢**：上游刷新时会轮换 refresh_token，若同一账号的凭据被本工具与浏览器 / 官方客户端**共用**，
   两边会争抢同一个 refresh_token，可能出现其中一侧被挤下线。要两边同时用，请用「网页版登录」在独立浏览器窗口里**单独登录一次**
   （本流程新建独立会话），而不是从浏览器复制凭据粘进来。
@@ -447,6 +458,23 @@ curl -X POST "http://127.0.0.1:7863/v1/systemone" \
 
 ### 4. WorkBuddy 国际版登录后积分显示为0，刷新积分报错
 注册 WorkBuddy 国际版新账号时，需要选择地区后奖励积分才发放。
+
+### 5. 小浣熊的「签到」是怎么回事？
+
+小浣熊**没有**独立的签到/领取端点，它的每日 300 积分是**惰性落账**的：
+
+- 名义记账时间是当天 00:00（积分流水里显示 `grant_at`）；
+- **实际入账**要等账号当天第一次访问「工作台」接口才发生（流水里的 `created_at`）——
+  也就是网页端文案说的「当天**登录**后有效期延长至 7 天」。
+
+本工具的签到就是替你做这次访问（调网页端打开首页时自己也会调的 `setting_info`），
+所以：
+
+- **定时签到**：按面板「签到时间」自动执行，当天积分即时到账；
+- **手动签到**：账号卡片上的 ✓ 按钮同样有效（当天已领过时返回「今日已领取」，不会重复发放）；
+- 如果你平时会打开小浣熊网页/客户端，积分本来也会到账；本工具的签到保证**即使一天都不打开**也不漏领。
+
+> 注：纯对话、查余额、刷新 token 都**不会**触发这个落账，只有工作台接口算「当天登录」。
 
 ## ⚠️ 风险警告与免责声明
 

@@ -63,7 +63,10 @@ func New() *Client {
 		IdleConnTimeout:       30 * time.Second,
 		ResponseHeaderTimeout: 120 * time.Second,
 	}
-	return &Client{HTTP: &http.Client{Timeout: requestTimeout, Transport: tr}, Base: DefaultBase,
+	// 刻意**不**设 Base：让它留空，由 base() 按凭证车道选择
+	// （匿名 → AnonymousBase，自备 key → DefaultBase）。设成 DefaultBase 会把匿名车道
+	// 钉在 /zen 上，正是 issue #117 的恒 403 形态（R69）。
+	return &Client{HTTP: &http.Client{Timeout: requestTimeout, Transport: tr},
 		StreamHTTP:  &http.Client{Transport: tr}, // 共用 Transport，不设 Timeout
 		IdleTimeout: idle.DefaultTimeout,         // 流中空闲监控兜底（见 internal/idle）
 	}
@@ -76,11 +79,23 @@ func NewWithBase(base string) *Client {
 	return c
 }
 
+// base 返回当前出站基址：**按车道分流**。
+//
+// 匿名（无 key）走 AnonymousBase(/inference)，自备 sk-… key 走 DefaultBase(/zen)：
+// 上游 2026-10-14 把 keyless 推理迁到了独立入口，两条车道基址不再相同。
+// 显式 c.Base（测试注入 NewWithBase）仍优先，两种车道共用同一 httptest 假上游。
 func (c *Client) base() string {
-	if c.Base == "" {
+	if c.Base != "" {
+		return c.Base
+	}
+	// apiKey 由面板热更新（SetAPIKey 持写锁），故取值也须持读锁，否则与保存操作并发即数据竞争。
+	c.mu.RLock()
+	keyed := c.apiKey != ""
+	c.mu.RUnlock()
+	if keyed {
 		return DefaultBase
 	}
-	return c.Base
+	return AnonymousBase
 }
 
 // AnonymousAuth 构造匿名虚拟账号。唯一合法账号，由 main 装配时注入 pool。
@@ -273,18 +288,38 @@ func (c *Client) SetAPIKey(key string) {
 }
 
 // headered 为上游请求注入 OpenCode CLI 伪装头（含规范会话头）。
+//
+// 头集与官方客户端镜像（2026-10-14 起上游收紧）：
+//   - **不发 `x-opencode-request`**：该关联头一旦出现即判非官方客户端 ⇒ 403；
+//     （参考实现 opencode2api 注释原文："The x-opencode-request correlation
+//     header ... rejected with 403 since 2026-10-14, so neither is forwarded"）
+//   - `x-opencode-project` 必须是**裸 40 位小写 hex**（官方 CLI 自身形态）；
+//     `prj_` 前缀的规范 id 会被拒，值本身不校验只校验形状。
+//   - 会话头四个都要带：`x-opencode-session` + **`x-opencode-session-id`**
+//     + `x-session-affinity` + `X-Session-Id`，且同值（缺 `-id` 变体会被拒）。
 func (c *Client) headered(req *http.Request, session string) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Authorization", "Bearer "+c.authKey())
 	req.Header.Set("x-opencode-client", "cli")
+	// 会话头族：上游要求「两个 session 头携带同一 descending id」，官方客户端
+	// 同时发 -session 与 -session-id 两种拼写，故四个都发同一值。
 	req.Header.Set("x-opencode-session", session)
-	// OpenCode 1.18.x 的亲和头族，缺一会降低被识别为官方客户端的概率
+	req.Header.Set("x-opencode-session-id", session)
 	req.Header.Set("x-session-affinity", session)
 	req.Header.Set("X-Session-Id", session)
-	req.Header.Set("x-opencode-request", randomID("req", 16))
-	req.Header.Set("x-opencode-project", randomID("prj", 12))
+	// project 由 session 确定性派生裸 40 位 hex：形状合规，且同一会话恒定映射
+	// 到同一 project（保住上游 prompt cache 亲和）。
+	req.Header.Set("x-opencode-project", clientProjectID(session))
+}
+
+// clientProjectID 把会话标识派生成官方 CLI 那种**裸 40 位小写 hex**的 project id。
+// 上游只校验形状（非 `prj_` 前缀的 40 位 hex），值本身不校验；用 sha256 派生
+// 保证同一会话稳定映射到同一 project（prompt cache 亲和）。
+func clientProjectID(session string) string {
+	sum := sha256.Sum256([]byte("opencode-project\x00" + session))
+	return hex.EncodeToString(sum[:20])
 }
 
 // ---------------------------------------------------------------------------
@@ -390,12 +425,17 @@ func IsRegionBlocked(status int, body string) bool {
 }
 
 // TestKey 用 big-pickle 模型发一次最小对话验证凭证可用性。
-// 返回 (status, 上游原文片段, error)。判定口径（面板展示用）：
+// 返回 (status, 上游原文片段, viaBackup, error)。判定口径（面板展示用）：
 //   - 200：key 有效且配额正常；
 //   - 429：key 有效但触发限流（匿名共享配额或临时背压）——也算「连通」；
-//   - 401/403：key 无效或被风控；402：付费模型余额不足（key 本身有效，但免费模型不该出现此错）；
+//   - 401/403：key 无效、免费档形态不符或被风控；402：付费模型余额不足；
 //   - 503：上游端点故障（key 无法判定，连接是通的）。
-func (c *Client) TestKey() (int, string, error) {
+//
+// 与 ChatStream 同一条编排（R62 的补充）：直连被地域拒（403/451 + RegionError 文案）时
+// **同样**经备用上游通道重放一次——否则用户点了「测试」看到 403，就无从判断是「备用通道
+// 没生效」还是「上游本来就不给这个出口用」（issue #117）。viaBackup 报告本次答复是否
+// 来自备用出口，供面板如实展示「经备用通道」。
+func (c *Client) TestKey() (status int, body string, viaBackup bool, err error) {
 	obj := map[string]any{
 		"model":      "big-pickle",
 		"stream":     true,
@@ -405,20 +445,39 @@ func (c *Client) TestKey() (int, string, error) {
 	ensureAgentShape(obj)
 	out, err := json.Marshal(obj)
 	if err != nil {
-		return 0, "", err
+		return 0, "", false, err
 	}
-	req, err := http.NewRequest(http.MethodPost, c.base()+"/chat/completions", bytes.NewReader(out))
-	if err != nil {
-		return 0, "", err
+	session := canonicalSessionID(randomID("testkey", 8))
+	via := false
+	attempt := func(useBackup bool) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodPost, c.base()+"/chat/completions", bytes.NewReader(out))
+		if err != nil {
+			return nil, err
+		}
+		c.headered(req, session)
+		hc := c.HTTP
+		if useBackup {
+			tr, _ := hc.Transport.(*http.Transport)
+			bc := backuplink.Client(tr)
+			if bc == nil {
+				return nil, backuplink.ErrNoBackup
+			}
+			hc = bc
+		}
+		return hc.Do(req)
 	}
-	c.headered(req, canonicalSessionID(randomID("testkey", 8)))
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return 0, "", err
+	rp := &backuplink.Replay{Kind: "oczen-test", Model: "big-pickle", Routes: &c.routes, Attempt: attempt, Blocked: IsRegionBlocked, MaxErrBody: 4 << 10,
+		Note: func(v bool) { via = v }} // 学习路由 + 本次答复出口标记：两者都要（issue #117）
+	rc, st, raw, rerr := rp.Do()
+	if rerr != nil {
+		return 0, "", via, rerr
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-	return resp.StatusCode, string(raw), nil
+	if rc != nil { // 200：读尽小片段后关闭（上游恒流式，同 ChatStream）
+		defer rc.Close()
+		b, _ := io.ReadAll(io.LimitReader(rc, 4<<10))
+		return st, string(b), via, nil
+	}
+	return st, string(raw), via, nil
 }
 
 // FetchModels 拉取上游模型列表并只保留免费集合。
