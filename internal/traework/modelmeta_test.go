@@ -38,7 +38,8 @@ func byID(list []provider.ModelInfo) map[string]provider.ModelInfo {
 }
 
 // TestFetchModelsCarriesUpstreamMeta 上游声明的容量/能力必须原样透出（不编造）：
-// max 优先于 dev；两者皆缺 → 不填且 ContextFromAPI=false；multimodal 直取上游布尔。
+// ContextWindow 只认 max 档（dev 是开发档标记非实际上限，2026-10-16 实测证伪回落
+// 语义）；max 缺 → 不填且 ContextFromAPI 仅由其余字段决定；multimodal 直取上游布尔。
 func TestFetchModelsCarriesUpstreamMeta(t *testing.T) {
 	workList := `{"config_info_list":[
 		{"config_name":"full-meta","context_window_tokens":{"dev":200000,"max":1000000},
@@ -64,8 +65,8 @@ func TestFetchModelsCarriesUpstreamMeta(t *testing.T) {
 		ctx, max int64
 		img, api bool
 	}{
-		"full-meta":       {1000000, 32000, true, true}, // max 档赢过 dev 档
-		"dev-only":        {128000, 0, false, true},     // 无 max → 回落 dev
+		"full-meta":       {1000000, 32000, true, true}, // 只认 max 档
+		"dev-only":        {0, 0, false, false},         // 仅 dev 档 → 不采信，保持未知
 		"max-output-only": {0, 8192, false, true},       // 只有输出上限
 		"no-meta":         {0, 0, false, false},         // 全缺省：一个都不编造
 	} {

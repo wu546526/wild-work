@@ -337,8 +337,12 @@ type poolEntry struct {
 // metaOf 把上游池条目的元数据折算为 ModelInfo 的容量/能力字段。
 //
 // 口径（对齐 provider.ModelInfo 的「不编造」原则）：
-//  1. ContextWindow 取 max 档；max 为 0 时回落 dev；两者皆 0 则**不填**（保持未知，
-//     消费方据 ContextFromAPI 判断来源，面板不把未知当确定值展示）。
+//  1. ContextWindow 只认 max 档；max 为 0/缺失时**不填**（保持未知）。
+//     早期版本会回落 dev 档——2026-10-16 实测证伪：Trae 目录当天起对 solo_work_lite
+//     只下发 dev=200000（同上游 solo_agent 报 1M），而执行层实测 600K 输入 /
+//     max_tokens=131072 均被正常接受——dev 是「开发档」标记而非实际上限，
+//     回落 dev 会把低配档透传成确定上限（下游 sync 据此把 1M 快照校准成 200K）。
+//     两档皆无则不填，消费方据 ContextFromAPI 判断来源，不把未知当确定值展示。
 //  2. MaxTokens 取 model_detail_list[0].max_tokens（上游每条模型组只有一组参数）；
 //     为 0 则**不填**。
 //  3. SupportsImages 直接取 display_config.multimodal —— 上游明确声明的布尔值，
@@ -348,14 +352,11 @@ type poolEntry struct {
 // 两处 Unmarshal 失败（含字段缺失/为 null/形状突变）一律静默跳过：元数据是增量信息。
 func (e *poolEntry) metaOf() (ctx, maxTok int64, images, fromAPI bool) {
 	var cw struct {
-		Dev int64 `json:"dev"` // 开发档（通常 200000）
-		Max int64 `json:"max"` // 最大档（可能缺省为 0）
+		Dev int64 `json:"dev"` // 开发档标记（2026-10-16 实测非实际上限，不采信）
+		Max int64 `json:"max"` // 最大档（实际上限；缺失即保持未知）
 	}
 	if json.Unmarshal(e.ContextWindow, &cw) == nil {
-		ctx = cw.Max
-		if ctx == 0 {
-			ctx = cw.Dev
-		}
+		ctx = cw.Max // 只认 max 档；dev 档非实际上限，缺失时保持未知（见口径 1 的 2026-10-16 实测）
 	}
 	var dl []struct {
 		MaxTokens int64 `json:"max_tokens"`
