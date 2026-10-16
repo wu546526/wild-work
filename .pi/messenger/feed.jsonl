@@ -31,3 +31,6 @@
 {"ts":"2026-10-14T14:45:59.862Z","type":"test","agent":"TrueBear","preview":"passed"}
 {"ts":"2026-10-14T14:46:08.751Z","type":"test","agent":"TrueBear","preview":"passed"}
 {"ts":"2026-10-14T14:54:02.586Z","type":"leave","agent":"TrueBear"}
+{"ts":"2026-10-16T05:14:24.097Z","type":"commit","agent":"KeenWolf","preview":"Merge origin/master (v2.7.3 + v2.8.0): AGENTS.md 取远端正典版（R1-R71 + 封号禁令 §0.1，引用 docs/决议项.md 已更新）；本地瘦身孤儿文件保留工作区不入库"}
+{"ts":"2026-10-16T05:15:01.627Z","type":"commit","agent":"KeenWolf","preview":"fix(agents): 修复 merge 中间态——AGENTS.md 恢复远端正典版（R1-R71+封号禁令），清除冲突标记"}
+{"ts":"2026-10-16T05:15:52.266Z","type":"test","agent":"KeenWolf","preview":"passed"}
