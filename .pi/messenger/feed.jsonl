@@ -1,8 +1,3 @@
-{"ts":"2026-10-12T10:52:46.603Z","type":"test","agent":"RedXenon","preview":"passed"}
-{"ts":"2026-10-12T11:01:01.301Z","type":"leave","agent":"RedXenon"}
-{"ts":"2026-10-13T13:01:48.192Z","type":"join","agent":"OakLion"}
-{"ts":"2026-10-13T13:01:55.709Z","type":"leave","agent":"OakLion"}
-{"ts":"2026-10-13T13:02:00.216Z","type":"join","agent":"OakOwl"}
 {"ts":"2026-10-13T13:02:03.531Z","type":"leave","agent":"OakOwl"}
 {"ts":"2026-10-13T13:02:03.652Z","type":"join","agent":"OakYak"}
 {"ts":"2026-10-13T13:09:41.898Z","type":"commit","agent":"OakYak","preview":"auto: feed.jsonl 合并前落盘"}
@@ -52,3 +47,8 @@
 {"ts":"2026-10-16T15:02:07.826Z","type":"leave","agent":"JadeLion"}
 {"ts":"2026-10-16T15:04:14.187Z","type":"edit","agent":"PureOwl","target":"/Users/wdl-ai/projects/wild-work/temp/patch-ext-tlm-toplevel.py"}
 {"ts":"2026-10-16T15:05:40.466Z","type":"edit","agent":"PureOwl","target":"/Users/wdl-ai/projects/wild-work/temp/patch-sync-v152-tlm-toplevel.py"}
+{"ts":"2026-10-16T15:07:43.657Z","type":"join","agent":"SwiftOwl"}
+{"ts":"2026-10-16T15:08:14.970Z","type":"join","agent":"NiceCastle"}
+{"ts":"2026-10-16T15:10:35.735Z","type":"leave","agent":"NiceCastle"}
+{"ts":"2026-10-16T15:20:00.023Z","type":"leave","agent":"PureOwl"}
+{"ts":"2026-10-16T15:20:00.125Z","type":"leave","agent":"SwiftOwl"}
