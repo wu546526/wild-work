@@ -1,9 +1,9 @@
 # Wild-Work AGENTS.md（索引 + 红线版 v2，2026-10-17）
 
 > 一句话：系统托盘 daemon + 系统浏览器 Web UI 的多平台（Win/mac）多渠道账号聚合工具（Go）。
-> master=v2.8.x；v0.2.x 在 legacy-wails 分支（不再维护）。
-> **全文快照（决议明细/不变量全 22 条/架构/构建细节）：[docs/AGENTS-full-20261017.md](docs/AGENTS-full-20261017.md)**；
-> **决议 R1–R72 全文（改动相关代码前必读对应条目）：[docs/决议项.md](docs/决议项.md)**。
+> master=v2.9.x；v0.2.x 在 legacy-wails 分支（不再维护）。
+> **全文快照（决议明细/不变量全 22 条/架构/构建细节）：[docs/AGENTS-full-20261018.md](docs/AGENTS-full-20261018.md)**（20261017 为上一版历史快照）；
+> **决议 R1–R97 全文（R78 空号；改动相关代码前必读对应条目）：[docs/决议项.md](docs/决议项.md)**。
 
 ## 0. 最高纪律（违反即严重缺陷）
 
@@ -23,9 +23,10 @@
 | 文档 | 内容 |
 |------|------|
 | [README.md](README.md) / [DEVELOPMENT.md](DEVELOPMENT.md) | 用户文档 / 开发者文档 |
-| [docs/决议项.md](docs/决议项.md) | R1–R72 决议全文（证据链、反例、已知限制） |
+| [docs/决议项.md](docs/决议项.md) | R1–R97 决议全文（R78 空号；证据链、反例、已知限制） |
 | [docs/渠道接入备忘.md](docs/渠道接入备忘.md) | 各渠道协议要点、凭据模型、已知限制与踩坑 |
 | [docs/接口参考.md](docs/接口参考.md) | 面板区块规划 + 管理 API 全量清单 |
-| [docs/AGENTS-full-20261017.md](docs/AGENTS-full-20261017.md) | 本文件全文快照（索引化前定版） |
+| [docs/模型降级链定义.md](docs/模型降级链定义.md) | 模型降级链唯一权威定义（R94） |
+| [docs/AGENTS-full-20261018.md](docs/AGENTS-full-20261018.md) | 本文件全文快照（v2.9.1 升级时同步） |
 
 > 例外：glm 渠道协议依据**不在本地**——引用一律指向开源仓 [glm2api](https://github.com/ttales430/glm2api)，不要找本地文件。

@@ -44,6 +44,31 @@ const (
 	// OfficeAce 桌面端文件（models.json 里的 Basic AK/SK）或自助 OAuth 登录；
 	// 积分/签到走 V11 签名，续期走 DPoP + refresh_token。
 	OfficeAce Kind = "officeace"
+	// Kilo Kilo AI 免费池（api.kilo.ai/api/gateway）：**免密**、无账号、无签到、
+	// 无积分；免费集合由上游清单的 isFree 字段声明（不按模型名猜）。
+	// 与 oczen 同属「无账号渠道」形态（R16）：不建 auth 加载器、不进 reloadAccounts，
+	// 虚拟账号由 main 装配时注入（kilo.AnonymousAuth）。
+	Kilo Kind = "kilo"
+	// Minimax MiniMax Code 中国版（account.minimax.cn + agent.minimax.cn）：
+	// 登录走 OAuth 设备码 + PKCE；凭据是 access/refresh token（**非 JWT**，
+	// 过期时间必须由 expires_in 自算，不能解 exp）；推理是 Anthropic Messages 形状，
+	// 签到与积分走 minimax-cloud 端点。多账号渠道 ⇒ **不**置 SingleAccount。
+	Minimax Kind = "minimax"
+	// LobsterAI LobsterAI（有道龙虾）：API 在 lobsterai-server.youdao.com，对话是
+	// **OpenAI 兼容**面（不是 Anthropic 形态）；登录走本机 127.0.0.1 随机端口回调 + state
+	// （无 PKCE）；凭据必须持久化 keyfrom 四元组（uuid/first_keyfrom/latest_keyfrom/user_id）
+	// —— 它们是 refresh 与模型列表的必需载荷。多账号渠道 ⇒ **不**置 SingleAccount。
+	LobsterAI Kind = "lobsterai"
+	// Gemini Google Code Assist（cloudcode-pa.googleapis.com）：推理走自有 `v1internal` 信封，
+	// 鉴权是 Bearer + **逐字身份五头**，请求体必须**逐层字母序序列化**；配额是窗口百分比、无签到。
+	Gemini Kind = "gemini"
+	// CodeArts 华为云 CodeArts Agent：对话走华为 snap-access（**SDK-HMAC-SHA256 签名**），
+	// 登录是 PKCE OAuth；头名是否参与签名必须逐字节对齐（`maas_type` 要参与、`Agent-Type` 不参与）。
+	CodeArts Kind = "codearts"
+	// ZCode 智谱 ZCode：Anthropic Messages 形态；请求体 `system` 必须内嵌官方身份块（否则 405/3012）；
+	// 登录是服务端中介设备授权流。⚠️ **积分领取依赖阿里云验证码 + headful 浏览器**，
+	// 本仓不实现领取路径（渠道包注释里注明）。
+	ZCode Kind = "zcode"
 )
 
 func (k Kind) String() string { return string(k) }
@@ -57,7 +82,8 @@ func (k Kind) String() string { return string(k) }
 func BuiltinKinds() map[string]bool {
 	m := map[string]bool{}
 	for _, k := range []Kind{WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
-		QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, Oczen, GLM, Cline, OfficeAce} {
+		QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, Oczen, GLM, Cline, OfficeAce, Kilo, Minimax, LobsterAI,
+		Gemini, CodeArts, ZCode} {
 		m[k.String()] = true
 	}
 	for ns := range ModelNamespaces {
@@ -415,8 +441,14 @@ type ResourceItem struct {
 	Used   int64  `json:"used"`
 	Remain int64  `json:"remain"`
 
-	// ExpireAt 该条目到期时刻（RFC3339，UTC+8 墙钟）。空串表示上游未下发到期时间，
-	// 前端据此隐藏「有效期」列——不得用零值时间冒充「永不过期」。
+	// ExpireAt 该条目的到期时间。**两种写法并存，消费方须同时支持**：
+	//   - "YYYY-MM-DD"（UTC+8 墙钟）：该日**全天可用**，次日 00:00 起失效。全仓主口径，
+	//     当日有效类额度（每日发放池等）统一走 ExpireDateToday()；
+	//   - RFC3339（如 "2026-10-18T15:00:00+08:00"）：**精确时刻**，到点失效。需要时分
+	//     语义时才用（gemini 的 5 小时/周配额窗口重置时间就是这一类）。
+	// 空串表示上游未下发到期时间，前端据此隐藏「有效期」列——不得用零值时间冒充「永不过期」。
+	// 判定统一走 ExpireInstant（是否已失效）/ ExpiringWithin（是否临期），**不要各自 Parse**：
+	// 旧实现各处自解析且吞掉错误，导致 RFC3339 的条目被判成「永不过期」（2026-10-18 核对）。
 	ExpireAt string `json:"expire_at,omitempty"`
 	// Key 条目稳定标识（上游提供的 ID，如 TraeWork entitlement_id），
 	// 供 ledger 差分对账用；渠道无 ID 时留空，差分退回 Name 作伪键。
@@ -432,6 +464,14 @@ type ResourceItem struct {
 	// 两者都该显示，但相加无意义。
 	// 注意：InfoOnly 条目应同时置 Usable=true（它在界面上既非「不可用」，也不该被小计）。
 	InfoOnly bool `json:"info_only,omitempty"`
+	// Unit 该条目的计量单位：空串 = 积分（credits，默认），`"token"` = Token 计数。
+	//
+	// 为什么需要它：有些渠道的额度**不以积分计量**（ZCode 的 billing/balance 是 token 桶，
+	// MonkeyCode 的每日额度也是 token）。这类数字按「积分」展示会严重误导（上亿 token 看起来
+	// 像巨额积分），但完全隐藏又让用户看不到用量。故用 Unit 明确标注计量单位：前端据此把
+	// 该渠道渲染成「Token 计数」面板，并与积分**分开统计**（不并入积分合计）。
+	// 零值（空串）保持既有语义 = 积分，向后兼容。
+	Unit string `json:"unit,omitempty"`
 }
 
 // Summarize 按 Usable 标记汇总条目：返回 (可消耗剩余, 不可消耗剩余)。
@@ -453,11 +493,62 @@ func Summarize(items []ResourceItem) (usable, unusable int64) {
 // expireLoc 各渠道 ExpireAt 的统一墙钟口径（见各渠道 softRateResetLoc，固定 UTC+8）。
 var expireLoc = time.FixedZone("UTC+8", 8*60*60)
 
+// ExpireDateToday 返回 UTC+8 墙钟下的今天日期（YYYY-MM-DD）。
+//
+// 供渠道为「当日有效」类额度（如每日发放池）填 ExpireAt —— 这类额度上游只下发数值、
+// 不下发到期时间，但语义上当天结束即作废。统一走本函数可保证与 ExpiringWithin、
+// 前端「有效期」列、ledger 差分共用同一日期粒度与时区，避免各渠道各自算。
+func ExpireDateToday() string {
+	return time.Now().In(expireLoc).Format("2006-01-02")
+}
+
+// ExpireInstant 把 ExpireAt 解析为**失效时刻**（UTC+8 墙钟）。
+//
+// 两种写法的语义差别（见 ResourceItem.ExpireAt）：
+//   - "YYYY-MM-DD"：该日全天可用 ⇒ 失效时刻 = **次日 00:00**；
+//   - RFC3339：精确时刻，到点失效。
+//
+// ok=false 表示空串或不可解析 —— 调用方按「无到期信息」处理：既不当「永不过期」，
+// 也不当「已过期」。
+func ExpireInstant(expireAt string) (time.Time, bool) {
+	s := strings.TrimSpace(expireAt)
+	if s == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.ParseInLocation("2006-01-02", s, expireLoc); err == nil {
+		return t.AddDate(0, 0, 1), true
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.In(expireLoc), true
+	}
+	return time.Time{}, false
+}
+
+// expireAnchor 临期判定的**锚点**：日期粒度取该日 00:00（不是次日），RFC3339 取精确时刻。
+//
+// 与 ExpireInstant 只差日期粒度这一档，是为了保持 ExpiringWithin 的既有口径不变：
+// 「到期日 ≤ 明天」——今天到期/明天到期都算临期，后天起不算（24h 阈值下宽一档，
+// 给用户提前一天准备）。若改成失效时刻，明天到期的条目会从临期里消失，属于行为变更，
+// 不在本次（补 RFC3339 支持）范围内。
+func expireAnchor(expireAt string) (time.Time, bool) {
+	s := strings.TrimSpace(expireAt)
+	if s == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.ParseInLocation("2006-01-02", s, expireLoc); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.In(expireLoc), true
+	}
+	return time.Time{}, false
+}
+
 // ExpiringWithin 统计 horizon 时长内到期的**可消耗**积分小计（临期额度）。
 // 仅累计 Usable=true 且 ExpireAt 非空的条目——不可用池本工具消耗不到，
 // 临期与否不影响路由决策，混入会虚高临期值。
-// ExpireAt 是 YYYY-MM-DD 日期粒度（UTC+8 墙钟），精确到小时的 24h 判定无意义，
-// 实际口径为「到期日 ≤ 明天」：今天到期/明天到期都算临期，后天起不算。
+// 锚点落在 deadline 之前即视为临期（日期粒度取当天零点，见 expireAnchor）：
+// 实际口径为「到期日 ≤ 明天」——今天到期/明天到期都算临期，后天起不算。
 // ExpireAt 为空串（上游未下发，如 Qoder）或不可解析时不计入，调用方无需特判。
 func ExpiringWithin(items []ResourceItem, horizon time.Duration) int64 {
 	deadline := time.Now().In(expireLoc).Add(horizon)
@@ -466,8 +557,7 @@ func ExpiringWithin(items []ResourceItem, horizon time.Duration) int64 {
 		if !it.Usable || it.InfoOnly || it.ExpireAt == "" {
 			continue
 		}
-		// 日期解析到当天零点（UTC+8），零点落在 deadline 之前即视为临期
-		if t, err := time.ParseInLocation("2006-01-02", it.ExpireAt, expireLoc); err == nil && t.Before(deadline) {
+		if t, ok := expireAnchor(it.ExpireAt); ok && t.Before(deadline) {
 			expiring += it.Remain
 		}
 	}

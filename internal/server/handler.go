@@ -81,6 +81,12 @@ type Config struct {
 	ErrCooldown  time.Duration
 	RefreshSkew  time.Duration
 
+	// HardCooldownFor 硬冷却（402 余额/权益不足）时长的计算钩子：nil 时恒用
+	// HardCooldown。非 nil 时由装配层注入「截到每日发奖窗口」策略（见
+	// config.HardCooldownFor）——放在钩子里而不是 server 直接依赖 config，
+	// 是因为 server 包只依赖 provider/pool/ledger，不引入配置层。
+	HardCooldownFor func(now time.Time) time.Duration
+
 	// ModelFallbacks 模型降级链初始值（面板保存后经 SetModelFallbacks 热更新）。
 	ModelFallbacks []config.ModelFallbackRule
 
@@ -521,6 +527,11 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clientModel := peek.Model // 客户端请求的原始模型名（含 channel/ 前缀），回填进响应
+	// 诊断：记录上下文构成摘要（config.body_log 关闭时立即返回，无实际开销）。
+	// 必须放在 rewriteModel 之前——要记的是客户端发来的原始体，而非改写后的。
+	if h.ledger != nil {
+		h.ledger.TraceBody(rt.Kind.String(), clientModel, body)
+	}
 	// 统计/流水的归一 ID：新旧写法（cline-free/x 与 cline/cline-free/x）归一到同一串，
 	// 否则同一模型会在用量榜/请求日志里裂成两行（R59）；其余渠道为恒等变换。
 	canonModel := provider.CanonicalModelID(clientModel)
@@ -532,11 +543,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// dispModel=写进响应的模型名（无降级=客户端请求名，保持官方「回填请求名」语义；降级=备胎全路径，
 	// agent 读 chunk.model / resp.model 即可感知实际执行模型）。
 	var fbApplied string
-	fbID, primaryAvail := h.pickModelFallback(rt, model)
-	// 口径说明：降级期间 ledger/stats 的 token 流水仍按**客户端请求名**记账（statRow.Model、
-	// AddUsage(clientModel)），因为该面向的口径是「客户端这一发花了多少」；实际执行模型
-	// 由上面的日志行 + 面板「降级记录」区块承担。不改成 dispModel 的另一个理由：
-	// 同渠道备胎（如 glm-5.2 顶 deepseek）会把消耗搬到另一行，历史趋势会失真。
+	// skipSameChannel=false：入口降级不限制渠道（见请求内重入点的理由）。
+	fbID, primaryAvail := h.pickModelFallback(rt, model, false)
+	// 口径说明：降级期间 ledger/stats 的 token 流水按**实际执行模型**记账
+	// （statRow.Model、AddUsage(acctModel)、ledgerModelOf(acctModel)）——谁实际工作、
+	// 谁实际消耗 token/积分，就记在谁名下（2026-10-16 口径变更，推翻原「按客户端
+	// 请求名记账」设计）。acctModel=记账归属模型（无降级=canonModel；降级=备胎的
+	// 规范对外 ID，归一函数同构，新旧写法仍归同一行）；原请求名→备胎的对照由
+	// 日志行 + 面板「降级记录」区块 + X-Model-Fallback 头/响应 model 字段承担。
+	acctModel := canonModel
 	if fbID != "" {
 		if rt2, m2, err := h.runtimeForModel(fbID); err == nil {
 			log.Printf("model fallback platform=%s from=%s to=%s", rt.Kind, clientModel, fbID)
@@ -544,6 +559,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Model-Fallback", clientModel+" -> "+fbID)
 			rt, model = rt2, m2
 			fbApplied = fbID
+			acctModel = provider.CanonicalModelID(fbID)
 		}
 	}
 	dispModel := clientModel
@@ -575,7 +591,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// TTFB 由 statWriter 记首字节，耗时/吞吐在出口由 defer 收口；
 	// Status 未显式赋值 = 成功写回（200）。
 	var statRow statsEngine.ReqRow
-	statRow.Model = canonModel
+	statRow.Model = acctModel
 	if peek.Stream {
 		statRow.Mode = "流"
 	} else {
@@ -596,12 +612,113 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
+	// 轮转选号 + 上游交互 + 耗尽出口整体平移至 serveRotation（方案 B：轮转耗尽且最后
+	// 错误是积分耗尽时，按降级链当场切备胎、以备胎重入同一轮转段——抽方法使重入=
+	// 再次调用；成功/错误出口与记账 defer 全留在本函数，「一个客户端请求一行」口径
+	// 不变）。serveRotation 保持纯轮转语义；降级状态同步（模型改写/档位注入/记账
+	// 归属/响应头）由本函数在重入前完成，与入口降级完全同构。
+	for fbAttempt := 0; ; fbAttempt++ {
+		res := h.serveRotation(w, sw, rt, model, body, clientModel, dispModel, acctModel, &statRow, peek.Stream)
+		if res.done {
+			return
+		}
+		// 候选耗尽待透传（res.lastStatus>0）：方案 B 判定——对两类「本渠道确实
+		// 顶不住」的错误就地换模型：
+		//   ① ErrHardCredit（积分耗尽）：账号刚进 12h 硬冷却，本渠道容量已翻 false；
+		//   ② ErrSoftRate（模型饱和）：14003「Model busy」/6004「usage exceeds
+		//      frequency limit」——上游明确按模型限额并建议「switch to the other
+		//      models」，本渠道全部账号对该模型都在模型级冷却，轮转已无可选号。
+		// 为什么 ② 必须纳入（2026-10-17 生产实录）：14003 被 Classify 判软限流后
+		// 只冷「账号×模型」60s，而请求内降级原先只认 ErrHardCredit ⇒ 饱和时段的
+		// **第一个**请求必然把 429 原样抛给客户端，第二个请求才由入口降级链顶上
+		// （app.log 20:46:00 吃 429、20:46:01 降级成功，同一分钟后续 8 个请求全绿）。
+		// 账号级 429 也会因此换模型：比让客户端直接失败更友好，代价是可能多烧
+		// 备胎额度——已由用户裁决接受。
+		// 仅重入一次（防备胎再降备胎死循环）；单账号渠道豁免（透传是惩罚豁免
+		// 不变量的设计约束）；此刻未写过任何字节（轮转失败路径天然成立——所有
+		// 写出都发生在成功流式/非流式分支内），降级头可安全补发；无规则/备胎无
+		// 容量 → fb2 为空，维持原样透传，与现状一致。
+		if fbAttempt == 0 && fallbackWorthy(res.lastKind) && !rt.SingleAccount {
+			// 请求内重入只跨渠道（skipSameChannel=true）：同渠道兄弟模型走的是同一批
+			// 账号，若本轮 429 其实是账号级限流（traework/qwenwork/qodercn/qodercom
+			// 等渠道把任意 429 都归 ErrSoftRate），再打一遍同一批账号必然二次撞墙；
+			// 且该账号第二个模型也撞墙后，pool 会把「模型级冷却」升级为「账号级冷却」
+			// ——冷却时长取已有条目的最晚到期时刻（不延长），变的是粒度：可用容量从
+			// 「1 个模型格子」缩到「0，整号对所有模型下线」。
+			// 入口降级不设此限：那里「该模型已全冷」是既有事实，换同渠道兄弟模型
+			// 正是降级链配置的本意（上游配额按模型计，模型 A 冷不代表模型 B 冷）。
+			if fb2, _ := h.pickModelFallback(rt, model, true); fb2 != "" {
+				if rt2, m2, err2 := h.runtimeForModel(fb2); err2 == nil {
+					nb, err3 := rewriteModel(body, m2)
+					if err3 == nil {
+						log.Printf("model fallback platform=%s from=%s to=%s", rt.Kind, clientModel, fb2)
+						// 响应头必须在任何 WriteHeader 之前（此刻未写过任何字节）；
+						// 改写成功才发——失败走透传时不得残留降级头（S1）。
+						w.Header().Set("X-Model-Fallback", clientModel+" -> "+fb2)
+						body = nb
+						body = h.applyEffort(body, clientModel) // 与入口同参数；键已存在不碰（双注入守卫）
+						rt, model = rt2, m2
+						dispModel = fb2
+						acctModel = provider.CanonicalModelID(fb2) // 记账归属=备胎（0021/PR #148 口径）
+						statRow.Model = acctModel
+						statRow.Status = 0 // 429 轮转已污染；出口 defer 靠 Status==0 记 200
+						if h.stats != nil {
+							h.stats.NoteFallback(clientModel, fb2, time.Now()) // 请求内降级也喂降级记录
+						}
+						continue
+					}
+					log.Printf("model fallback body rewrite failed platform=%s to=%s err=%v（维持原样透传）", rt.Kind, fb2, err3)
+				}
+			}
+		}
+		transparentError(w, res.lastStatus, res.lastBody)
+		return
+	}
+}
+
+// rotationResult：serveRotation 的判定结果。done=true=响应已完整写回（成功/请求级
+// 错误/耗尽诊断引导），调用方直接收尾；done=false 且 lastStatus>0=候选耗尽待透传，
+// 由调用方决定原样透传还是按降级链请求内重入（fallbackWorthy 判定）。
+type rotationResult struct {
+	done       bool
+	lastKind   provider.ErrKind
+	lastStatus int
+	lastBody   []byte
+}
+
+// fallbackWorthy 报告「轮转耗尽后是否值得就地换模型」。
+//
+// 只认两类「本渠道对该模型已无承载能力」的错误：
+//   - ErrHardCredit：积分耗尽 → 账号进 12h 硬冷却，本渠道容量已翻 false；
+//   - ErrSoftRate：模型饱和（14003 Model busy / 6004 usage exceeds frequency
+//     limit）→ 全部账号对该模型都在模型级冷却，轮转已无号可选。
+//
+// 其余错误不换模型：内容类/请求类错误换模型必然复现（换模型只是白烧备胎额度），
+// 5xx/登录态问题换模型也治不了本，原样透传让客户端与运维看到真实原因。
+func fallbackWorthy(kind provider.ErrKind) bool {
+	return kind == provider.ErrHardCredit || kind == provider.ErrSoftRate
+}
+
+// serveRotation：chatCompletions 的轮转选号 + 上游交互 + 耗尽出口段（原代码整体
+// 平移，零缩进变化；结果经命名返回值承载——done 默认 true，既有裸 return 语义
+// 原样保留：所有提前返回的出口都已把响应写完）。轮转中「账号级可轮换」错误
+// （kind.Rotatable()）换号续试并置位 lastKind；请求级/内容类错误在循环内提前
+// 透传返回。方案 B 重入时由调用方完成全部降级状态同步后再次调用本方法（tried
+// 随调用重建，备胎渠道天然全新）。
+func (h *Handler) serveRotation(
+	w http.ResponseWriter, sw *statWriter, rt *Runtime, model string, body []byte,
+	clientModel, dispModel, acctModel string, statRow *statsEngine.ReqRow, stream bool,
+) (res rotationResult) {
+	res.done = true // 默认：既有 return 出口都已把响应写完（成功/请求级错误/诊断引导）
 	tried := map[string]bool{}
 	var lastErr error
 	// 最后一次上游错误的原始 status+body：候选耗尽时原样透传（而非包装成 503），
 	// 客户端才能看到 6004 重置时间等上游细节。内容类错误在循环内已提前透传，不受影响。
 	var lastStatus int
 	var lastBody []byte
+	// lastKind：轮转中最后一个「账号级可轮换」错误的类别（Rotatable 分支置位）——
+	// 候选耗尽透传前交回调用方做方案 B 判定；成功/请求级错误不置位（零值 ErrNone）。
+	var lastKind provider.ErrKind
 	for i := 0; i < h.cfg.MaxRotate; i++ {
 		acct := h.pickWithSticky(rt, model)
 		if acct == nil {
@@ -624,7 +741,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				h.stickyClear(rt)
 				var ue *provider.Error
 				if errors.As(err, &ue) && ue.Kind == provider.ErrSessionDead {
-					rt.Pool.Disable(acct.UID, "refresh session dead")
+					rt.Pool.MarkSessionDead(acct.UID, "refresh: "+err.Error())
 				} else {
 					rt.Pool.Cooldown(acct.UID, pool.CoolErr, h.cfg.ErrCooldown, "refresh: "+err.Error())
 				}
@@ -662,9 +779,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				// 402（权益不足）例外：账号本身健康，同号其他模型照常可用，只冷却「账号×该模型」
 				// ——下一次请求挑号阶段即「模型全冷」，自动触发降级链顶替；本次仍原文透传。
 				if kind == provider.ErrHardCredit {
-					rt.Pool.CooldownModel(acct.UID, model, h.cfg.HardCooldown, "402 权益不足")
+					rt.Pool.CooldownModel(acct.UID, model, h.hardCooldown(), "402 权益不足")
 					log.Printf("model cooldown (single-account 402) platform=%s uid=%s model=%s cooldown=%s",
-						rt.Kind, acct.UID, model, h.cfg.HardCooldown)
+						rt.Kind, acct.UID, model, h.hardCooldown())
 				}
 				// 日志点明错误性质与上游原文：旧文案（「不罚账号」）会让用户看到 403 时
 				// 误以为「工具把这个错误当成了请求级问题」，掩盖了真实原因（issue #117）。
@@ -675,7 +792,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 			switch kind {
 			case provider.ErrHardCredit:
-				rt.Pool.Cooldown(acct.UID, pool.CoolHard, h.cfg.HardCooldown, "余额/权益不足")
+				rt.Pool.Cooldown(acct.UID, pool.CoolHard, h.hardCooldown(), "余额/权益不足")
 			case provider.ErrSoftRate:
 				// 429/6004 上游按模型限额（「您也可以切换其他模型继续使用」）：
 				// 只冷却该账号的该模型，同号其他模型继续参与选号；
@@ -689,12 +806,22 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					log.Printf("model cooldown platform=%s uid=%s model=%s", rt.Kind, acct.UID, model)
 				}
 			case provider.ErrSessionDead:
-				rt.Pool.Disable(acct.UID, "session dead")
+				// 登录态失效不再混入「停用」：标记 SessionDead（挑号跳过 + 面板徽标 +
+				// 重新登录入口），与用户手动停用（Disable）分离（#134）。
+				rt.Pool.MarkSessionDead(acct.UID, truncateBody(respBody))
+				log.Printf("session dead marked platform=%s uid=%s", rt.Kind, acct.UID)
 			case provider.ErrNotFound:
 				rt.Pool.Cooldown(acct.UID, pool.CoolSoft, h.cfg.SoftCooldown, "upstream 404")
-			case provider.ErrContentBlocked, provider.ErrPromptTooLong, provider.ErrPassthrough:
-				// 内容拦截/上下文超限/请求级拒绝：不冷却不熔断不计错，直接透传原文回客户端。
+			case provider.ErrContentBlocked, provider.ErrPromptTooLong, provider.ErrImageInvalid,
+				provider.ErrBadParams, provider.ErrPassthrough:
+				// 内容拦截 / 上下文超限 / 图片无效 / 出站 body 不合格 / 请求级拒绝：
+				// 不冷却不熔断不计错，直接透传原文回客户端。
 				// 这些是请求内容或请求形态问题，与账号健康无关，轮转白费时间且浪费好号配额。
+				//
+				// ⚠️ ErrImageInvalid 与 ErrBadParams 是 2026-10-17 补入的：两者的 ErrKind 注释
+				// 早就写着「请求级错误，不罚号不轮转，透传原文」，但本 case 漏了它们 ⇒ 落到
+				// default 做 NoteError 计数，等于拿客户端的问题惩罚健康账号。本地拒绝型渠道
+				// （monkeycode / loomy / raccoon / minimax）最容易触发这条路径。
 				transparentError(w, status, respBody)
 				return
 			case provider.ErrWafBlock, provider.ErrAccountFault, provider.ErrModelBlocked:
@@ -704,6 +831,13 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					transparentError(w, status, respBody)
 					return
 				}
+			case provider.ErrClient:
+				// 请求内容/形态类 4xx（如 workbuddy 11148 工具调用与结果不配对）：
+				// 错误跟着请求体走，换号必然同样拒收——不累计错误计数。否则一个
+				// 坏会话的客户端重试风暴会在几分钟内把全池账号记满冷却（阈值默认 3），
+				// 面板呈现「渠道自己挂了」假象，且诱发无意义的模型降级链触发。
+				// 仅轮转以兼容「同模型不同账号权益差异」场景；候选耗尽后透传最后
+				// 错误（与上游分类器注释「BadParams：不罚号但仍轮转」对齐）。
 			case provider.ErrServer:
 				if rt.NoCooldownOnServerError {
 					// 该渠道声明 5xx 为上游网关抖动（账号本身健康），
@@ -725,15 +859,22 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				lastErr = fmt.Errorf("upstream %s (http %d): %s", kind, status, truncateBody(respBody))
 				lastStatus = status
 				lastBody = respBody
+				lastKind = kind
 				continue
 			}
 			transparentError(w, status, respBody)
 			return
 		}
 		defer rc.Close()
+		// 轮转内换号成功：清掉前面 status>=400 分支写进统计行的状态码。
+		// 否则「A 号 429、B 号成功」的请求会在运行统计/请求日志里记成 429——
+		// 出口 defer 只在 Status==0 时补 200，而该字段一旦被写就不会自愈。
+		// 模型饱和（14003/6004）是多账号渠道的高频形态，统计失真会让面板看不出
+		// 降级是否生效，故与请求内降级路径的 statRow.Status 清零同源处理。
+		statRow.Status = 0
 		rt.Pool.NoteSuccess(acct.UID)
 		h.stickySuccess(rt)
-		if peek.Stream {
+		if stream {
 			usage, serr := rt.Upstream.Stream(w, rc, dispModel)
 			cu := cacheUsageOf(usage) // 缓存命中（上游未上报时 reported=false，面板显示「—」）
 			// 记 token 流水（成功请求口径；usage 缺失记 0 token 仅计请求数）。
@@ -741,7 +882,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			if h.ledger != nil {
 				pt, ct, src := usageTokens(usage)
 				h.ledger.AppendUsage(ledger.UsageEntry{Ch: rt.Kind.String(), UID: acct.UID,
-					Model: ledgerModelOf(clientModel), PT: pt, CT: ct, CR: cu.cached, CRC: cu.reported, Src: src})
+					Model: ledgerModelOf(acctModel), PT: pt, CT: ct, CR: cu.cached, CRC: cu.reported, Src: src})
 			}
 			// 运行统计：模型维度记账（有 usage 才计，对齐 sidecar 的 u.found 语义）。
 			// 吞吐仅在流式下有意义：genSec = 总耗时 − TTFB；引擎内对 ≤50ms 的样本只计 TTFB。
@@ -749,7 +890,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				pt, ct, _ := usageTokens(usage)
 				if pt > 0 || ct > 0 {
 					gen := time.Since(sw.start).Seconds() - float64(sw.ttfbMs)/1000
-					h.stats.AddUsage(canonModel, pt, ct, usageCredit(usage), sw.ttfbMs, gen, cu.cached, cu.reported, time.Now())
+					h.stats.AddUsage(acctModel, pt, ct, usageCredit(usage), sw.ttfbMs, gen, cu.cached, cu.reported, time.Now())
 					statRow.Tok = ct
 					if gen > 0 {
 						statRow.TokPerSec = float64(ct) / gen
@@ -799,17 +940,17 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 							// 单号渠道：余额/权益不足透传原文，客户端/用户直接看到真实原因（如充值），
 							// 而不是被 503 掩盖成「渠道不可用」。账号本身不动，仅冷却「账号×该模型」，
 							// 下一次请求挑号即「模型全冷」，自动走降级链顶替。
-							rt.Pool.CooldownModel(acct.UID, model, h.cfg.HardCooldown, "stream 402 权益不足")
+							rt.Pool.CooldownModel(acct.UID, model, h.hardCooldown(), "stream 402 权益不足")
 							log.Printf("stream error model-cooldown platform=%s uid=%s model=%s kind=%s（单号渠道仅冷却该模型，原文透传）",
 								rt.Kind, acct.UID, model, kind)
 							break
 						}
-						rt.Pool.Cooldown(acct.UID, pool.CoolHard, h.cfg.HardCooldown, "stream business error: "+serr.Error())
+						rt.Pool.Cooldown(acct.UID, pool.CoolHard, h.hardCooldown(), "stream business error: "+serr.Error())
 						log.Printf("stream error cooled platform=%s uid=%s kind=%s cooldown=%s",
-							rt.Kind, acct.UID, kind, h.cfg.HardCooldown)
+							rt.Kind, acct.UID, kind, h.hardCooldown())
 					case provider.ErrSessionDead:
-						rt.Pool.Disable(acct.UID, "stream business error: session dead")
-						log.Printf("stream error disabled platform=%s uid=%s", rt.Kind, acct.UID)
+						// 登录态失效：标记 SessionDead（挑号跳过 + 面板徽标），不再混入停用（#134）
+						rt.Pool.MarkSessionDead(acct.UID, serr.Error())
 					default:
 						// 其余流内错误（如请求级拒绝）不罚账号，只记日志。
 						log.Printf("stream error ignored platform=%s uid=%s kind=%s",
@@ -825,9 +966,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			// 下一次请求挑号即「模型全冷」，自动走降级链顶替；本次仍返回错误。
 			var asec provider.StreamErrorClassifier
 			if errors.As(err, &asec) && asec.Kind() == provider.ErrHardCredit {
-				rt.Pool.CooldownModel(acct.UID, model, h.cfg.HardCooldown, "402 权益不足")
+				rt.Pool.CooldownModel(acct.UID, model, h.hardCooldown(), "402 权益不足")
 				log.Printf("model cooldown (aggregate 402) platform=%s uid=%s model=%s cooldown=%s",
-					rt.Kind, acct.UID, model, h.cfg.HardCooldown)
+					rt.Kind, acct.UID, model, h.hardCooldown())
 			}
 			statRow.Status = http.StatusBadGateway
 			writeOpenAIError(w, http.StatusBadGateway, "upstream_parse", err.Error())
@@ -838,7 +979,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			pt, ct, src := usageTokens(u)
 			cu := cacheUsageOf(u)
 			h.ledger.AppendUsage(ledger.UsageEntry{Ch: rt.Kind.String(), UID: acct.UID,
-				Model: ledgerModelOf(clientModel), PT: pt, CT: ct, CR: cu.cached, CRC: cu.reported, Src: src})
+				Model: ledgerModelOf(acctModel), PT: pt, CT: ct, CR: cu.cached, CRC: cu.reported, Src: src})
 		}
 		writeJSON(w, http.StatusOK, resp)
 		// 运行统计：必须在写回之后——此刻 statWriter 才记到首字节，TTFB 为真值；
@@ -850,7 +991,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			if pt > 0 || ct > 0 {
 				gen := time.Since(sw.start).Seconds() - float64(sw.ttfbMs)/1000
 				cu := cacheUsageOf(u)
-				h.stats.AddUsage(canonModel, pt, ct, usageCredit(u), sw.ttfbMs, gen, cu.cached, cu.reported, time.Now())
+				h.stats.AddUsage(acctModel, pt, ct, usageCredit(u), sw.ttfbMs, gen, cu.cached, cu.reported, time.Now())
 				statRow.Tok = ct
 			}
 			statRow.Credit = usageCredit(u)
@@ -862,7 +1003,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 候选耗尽但轮换中有上游错误：优先透传最后一个上游原始响应（保持上游语义，
 	// 如 429+6004 重置时间；本次请求确实逐号尝试过，包装成 503 反而丢信息）。
 	if lastStatus > 0 && lastBody != nil {
-		transparentError(w, lastStatus, lastBody)
+		// 候选耗尽：不在此透传——交回调用方判定（方案 B 积分耗尽时按降级链重入一次，
+		// 否则原样透传；透传语义见上方注释）。
+		res = rotationResult{done: false, lastKind: lastKind, lastStatus: lastStatus, lastBody: lastBody}
 		return
 	}
 	statRow.Status = http.StatusServiceUnavailable
@@ -938,6 +1081,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		msg += ": " + lastErr.Error()
 	}
 	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
+	return // 裸 return：携带命名结果 res（done=true——诊断引导已把响应写完）
 }
 
 // formatUnfreeze 解冻时刻的可读格式：24h 内只报时刻（HH:MM），更远带日期。
@@ -954,8 +1098,8 @@ func formatUnfreeze(t time.Time) string {
 
 // noLoginChannel 报告渠道是否「无登录概念」（不存在凭证文件、也无重登入口）。
 // 用于把「去面板重新登录」这类引导文案限定在真正适用的渠道上，
-// 避免匿名通道（oczen）被误导去找一个不存在的登录按钮。
-func noLoginChannel(k provider.Kind) bool { return k == provider.Oczen }
+// 避免免密渠道（oczen / kilo）被误导去找一个不存在的登录按钮。
+func noLoginChannel(k provider.Kind) bool { return k == provider.Oczen || k == provider.Kilo }
 
 // keyPasteChannel 报告渠道凭据是否「由用户从官方站点自行创建后粘贴进来」（而非登录编排取得）。
 // 这类渠道的引导文案必须指向「粘贴新 Key」而不能说「重新登录」：
@@ -967,7 +1111,7 @@ func (h *Handler) runtimeForModel(model string) (*Runtime, string, error) {
 	// 直通形态（`cline-free/*`）——后者首段不是渠道名，必须整串当上游模型名（决议 R59）。
 	kind, upstream, ok := provider.SplitModelID(model)
 	if !ok {
-		return nil, "", fmt.Errorf("model must use explicit prefix: workbuddy/<model> / workbuddyai/<model> / traework/<model> / qoder/<model> / qodercn/<model> / qodercom/<model> / qwenwork/<model> / glm/<model> / oczen/<model>；Cline 免费池直接用上游 ID（cline-free/<model>）")
+		return nil, "", fmt.Errorf("model must use explicit prefix: workbuddy/<model> / workbuddyai/<model> / traework/<model> / qoder/<model> / qodercn/<model> / qodercom/<model> / qwenwork/<model> / glm/<model> / oczen/<model> / kilo/<model> / minimax/<model> / lobsterai/<model> / zcode/<model> / gemini/<model> / codearts/<model>；Cline 免费池直接用上游 ID（cline-free/<model>）")
 	}
 	rt := h.getRuntime(kind)
 	if rt == nil || rt.Pool == nil || rt.Upstream == nil {
@@ -1042,12 +1186,17 @@ func modelHasCapacity(rt *Runtime, model string) bool {
 // 备胎允许跨渠道（To 为 "channel/model" 全路径，经 runtimeForModel 解析）——
 // 整渠道全灭时正需要跨渠道备胎顶上，而非直接 503。
 //
+// skipSameChannel=true：跳过与当前渠道相同的备胎候选（仍会继续往链后找跨渠道的）。
+// 只给「请求内重入」用——那里 429 可能只是账号级限流，同渠道兄弟模型共享同一批
+// 账号，重打一遍会二次撞墙，并可能把冷却粒度从模型级升级为账号级；入口降级传 false
+// （入口已知「该模型在本渠道全冷」，换同渠道兄弟模型正是链配置的本意）。
+//
 // 第二返回值 primaryAvail = 「原模型此刻有可用账号」，与降级与否无关，只给恢复探针用：
 // 旧实现「未降级就算恢复」会把两种情形谎报成已恢复——① 原模型仍全冷但备胎也没容量，
 // ② 整渠道无健康账号。仅面板事件记账受影响，但谎报会令「持续时长」失真。
 // 未配置规则时不做探测（守住「正常路由零开销」）：此时不会新增事件，
 // 代价是删规则后残留的进行中事件不会自动关闭（环形 200 条自然淘汰，重启即清）。
-func (h *Handler) pickModelFallback(rt *Runtime, model string) (string, bool) {
+func (h *Handler) pickModelFallback(rt *Runtime, model string, skipSameChannel bool) (string, bool) {
 	h.fbMu.RLock()
 	rules := h.fallbacks
 	h.fbMu.RUnlock()
@@ -1057,8 +1206,8 @@ func (h *Handler) pickModelFallback(rt *Runtime, model string) (string, bool) {
 	if modelHasCapacity(rt, model) {
 		return "", true // 未全冷：走原路由，并告知探针「容量已在」
 	}
-	// 未全冷之外（模型全冷 / 整渠道全灭）都继续往下遍历规则找备胎；
-	// 链路里落在同渠道的备胎会被 modelHasCapacity 自然跳过。
+	// 未全冷之外（模型全冷 / 整渠道全灭）都继续往下遍历规则找备胎：
+	// 链内无容量的候选由 modelHasCapacity 跳过；同渠道候选是否跳过由入参决定。
 	for _, rule := range rules {
 		// 规则里的 from 与请求模型都要按同一套 ID 解析（R59：cline 的 `cline-free/x`
 		// 与旧写法 `cline/cline-free/x` 必须都能命中同一条规则）。
@@ -1073,6 +1222,11 @@ func (h *Handler) pickModelFallback(rt *Runtime, model string) (string, bool) {
 			}
 			rt2, m2, err := h.runtimeForModel(to)
 			if err != nil || rt2 == nil {
+				continue
+			}
+			if skipSameChannel && rt2.Kind == rt.Kind {
+				// 同渠道备胎共享同一批账号：请求内 429 可能只是账号级限流，
+				// 重打一遍必然二次撞墙（详见调用点注释）。继续往链后找跨渠道候选。
 				continue
 			}
 			if modelHasCapacity(rt2, m2) {
@@ -1386,6 +1540,19 @@ const softRateResetMaxCap = 24 * time.Hour
 // 按重置点解封，60s 软冷却过期后账号会被反复选中反复 429。解析失败/时长为非正值时
 // 回退默认 SoftCooldown。时间戳按 UTC+8 墙钟解析，与到期字段口径一致（AGENTS §6.18）。
 // 已知形态「2026-09-23 14:47:19」可能带「UTC+8」后缀，解析前剥掉。
+// hardCooldown 本次硬冷却（402 余额/权益不足）应持续多久。
+// 默认恒为 HardCooldown；装配层注入 HardCooldownFor 时按其计算（当前策略：
+// 截到下一个每日发奖窗口，见 config.HardCooldownFor）——qwenwork 每日 00:00
+// UTC+8 自动发额度，固定 12h 会把 19:07 的 402 锁到次日 07:07，白锁 7 小时。
+func (h *Handler) hardCooldown() time.Duration {
+	if h.cfg.HardCooldownFor != nil {
+		if d := h.cfg.HardCooldownFor(time.Now()); d > 0 {
+			return d
+		}
+	}
+	return h.cfg.HardCooldown
+}
+
 func (h *Handler) softRateCooldown(body string) time.Duration {
 	ts, ok := softRateResetTs(body)
 	if !ok {

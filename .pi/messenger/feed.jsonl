@@ -50,3 +50,9 @@
 {"ts":"2026-10-16T15:20:00.125Z","type":"leave","agent":"SwiftOwl"}
 {"ts":"2026-10-17T05:07:13.939Z","type":"join","agent":"KeenKnight"}
 {"ts":"2026-10-17T05:28:49.353Z","type":"leave","agent":"KeenKnight"}
+{"ts":"2026-10-18T14:50:44.606Z","type":"edit","agent":"RedOwl","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
+{"ts":"2026-10-18T14:51:16.682Z","type":"edit","agent":"RedOwl","target":"/Users/wdl-ai/WorkSpace/fix-jueyixiang-r97.py"}
+{"ts":"2026-10-18T14:51:53.228Z","type":"commit","agent":"RedOwl","preview":"merge: v2.9.1 升级合并收尾——冲突裁定 + 决议改号 R97 + 全文快照 20261018 - 冲突裁定：AGENTS.md 保留本机 31 行索引精简版（决议范围/快照指针/索引表同步 v2.9.1）；oczen/free.go 取本地 jev-1.13-free 条目（远程 deepseek-v4-flash-free/space-bunny-free/SupportsImages 增量经本地 fork 已含，零丢失） - 决议项.md：取上游 R1–R96 全文，本机 R72（TraeWork 目录容量 max 档）与上游 R72（devdump tee）跨仓重号，改号为 R97 并加编号补记 - 新增 docs/AGENTS-full-20261018.md（上游全文 416 行定版快照），.gitignore 白名单同步 - 脏 merge commit bdb5289（auto 守护在冲突解决中途把半成品提交）由本提交修正，冲突标记全部清除"}
+{"ts":"2026-10-18T14:53:01.187Z","type":"test","agent":"RedOwl","preview":"passed"}
+{"ts":"2026-10-18T15:20:26.852Z","type":"commit","agent":"RedOwl","preview":"merge: v2.9.1 升级合并（干净重建）——冲突裁定 + 决议改号 R97 + 全文快照 20261018 上游 128 提交合入本地 52 提交。冲突裁定：AGENTS.md 保留本机 31 行索引精简版并同步 v2.9.1 指针； docs/决议项.md 取上游 R1–R96，本机 R72（TraeWork max 档）跨仓重号改 R97 并加编号补记； internal/oczen/free.go 保留 jev-1.13-free（远程增量已含于本地 fork，零丢失）。 含 dirty-middle 重建：原 bdb5289/ed2487d 冲突标记中间提交已废弃（backup/dirty-history-20261018）。"}
+{"ts":"2026-10-18T15:20:37.853Z","type":"commit","agent":"RedOwl"}
