@@ -58,3 +58,4 @@
 {"ts":"2026-10-21T08:29:41.020Z","type":"commit","agent":"RedTiger"}
 {"ts":"2026-10-21T08:29:41.020Z","type":"test","agent":"RedTiger","preview":"failed"}
 {"ts":"2026-10-21T08:30:20.001Z","type":"commit","agent":"RedTiger","preview":"docs: evidence 追加 fd0df9f 跟进（R118 四度改号 R119）+ 备份仓进度"}
+{"ts":"2026-10-21T13:48:01.960Z","type":"leave","agent":"RedTiger"}
