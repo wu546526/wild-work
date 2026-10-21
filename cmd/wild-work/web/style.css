@@ -15,23 +15,29 @@
 
   /* —— 渠道识别色：徽章 / 费率表头 / 按钮 / 折线图 series 四处共用同一变量，改这里一处全局生效 ——
      变量名 = CH_CLASS 短类名（app.js chColor() 按 --ch-<类名> 读取）；
-     色板按色相环拉开间距保证同图互辨。 */
-  --ch-wb: #2563eb;          /* WorkBuddyCN 蓝（与主色一致） */
-  --ch-wbai: #0d9488;        /* WorkBuddyAI 青绿 */
-  --ch-trae: #d97706;        /* TraeWork 琥珀 */
-  --ch-traecode: #6d28d9;    /* TraeCode 深紫（与浅紫小浣熊靠明度区分） */
-  --ch-qoder: #db2777;       /* 桃红 */
-  --ch-qodercn: #c026d3;     /* 品红（Qoder 家族相邻色相） */
-  --ch-qodercom: #92400e;    /* 深棕 */
-  --ch-qwenwork: #0891b2;    /* 青蓝 */
-  --ch-glm: #3730a3;         /* 深靛蓝（与 WorkBuddyCN 蓝拉开明度差） */
-  --ch-monkeycode: #65a30d;  /* 草绿 */
-  --ch-raccoon: #8e6bf2;     /* 浅紫（客户端品牌色） */
-  --ch-loomy: #ea580c;       /* 橙 */
-  --ch-officeace: #cf0a2c;   /* 红（华为红） */
-  --ch-oczen: #475569;       /* 石板灰 */
-  --ch-cline: #15803d;       /* 深绿 */
-  --ch-custom: #6366f1;      /* 自定义渠道徽章默认色 */
+     调色原则：① 贴合各大品牌官方标志色；② 色相环拉开距离消除重叠；③ 告别脏暗色，通透明朗。 */
+  --ch-wb: #2563eb;          /* WorkBuddyCN 蓝（经典科技蓝） */
+  --ch-wbai: #0f766e;        /* WorkBuddyAI 极光青绿（深邃清爽，与科技蓝呼应） */
+  --ch-trae: #047857;        /* TraeWork 智能翠绿（Trae 官方核心色 Intelligent Green） */
+  --ch-traecode: #0284c7;    /* TraeCode 电光海青（Trae 2.0 渐变海天青，彻底摆脱旧深紫，与 sgproxy 彻底拉开） */
+  --ch-qoder: #db2777;       /* Qoder 腾讯桃红 */
+  --ch-qodercn: #c026d3;     /* QoderCN 极光品红 */
+  --ch-qodercom: #7e22ce;    /* QoderCOM 紫罗兰（告别旧深棕） */
+  --ch-qwenwork: #4f46e5;    /* 千问办公 通义紫（阿里通义千问官方极光紫，告别暗青蓝） */
+  --ch-glm: #1e3a8a;         /* 智谱清言 深海宝蓝（智谱官方科技深蓝，告别黑夜般的深暗） */
+  --ch-monkeycode: #4d7c0f;  /* MonkeyCode 生机草绿 */
+  --ch-raccoon: #8e6bf2;     /* 小浣熊 浅紫罗兰（商汤小浣熊客户端品牌色） */
+  --ch-loomy: #b45309;       /* Loomy 暖金琥珀 */
+  --ch-officeace: #dc2626;   /* OfficeAce 华为中国红 */
+  --ch-oczen: #475569;       /* OpenCodeZen 禅意石板灰 */
+  --ch-cline: #15803d;       /* Cline 机器人深绿 */
+  --ch-custom: #6366f1;      /* 自定义渠道兜底色（走黄金角自适应色，见 chColor） */
+  --ch-kilo: #164e63;        /* Kilo 深冷松蓝 */
+  --ch-minimax: #c2410c;     /* MiniMax 活力暖橙（海螺 AI 官方品牌橙，告别橄榄屎黄） */
+  --ch-lobsterai: #e11d48;   /* LobsterAI 龙虾珊瑚红 */
+  --ch-zcode: #581c87;       /* ZCode 极客深紫檀 */
+  --ch-gemini: #88117c;      /* Gemini 官方星云品紫 */
+  --ch-codearts: #991b1b;    /* CodeArts 华为云深绯红 */
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -96,8 +102,9 @@ body {
 }
 .pa-right .btn { justify-self: stretch; white-space: nowrap; }
 /* 摆位与列配对由 DOM 顺序（行主序）决定：同列上下 = 同渠道的国内/国际版
-   （WorkBuddyCN/WorkBuddyAI、QoderCN/QoderCOM），Cline 占第一行末位、
-   第二行第 6 列留空（见 index.html 内注释与 ui-static-check 的顺序断言）。 */
+   （WorkBuddyCN/WorkBuddyAI、QoderCN/QoderCOM），Cline 占第一行末位；
+   行数随渠道数增长（当前 18 渠道 + 自定义 = 3 行满格），不做固定行数限制。
+   列数/顺序断言见 scripts/ui-static-check.mjs 与 index.html 内注释。 */
 /* 紧凑档：比标准按钮小两号（14px/8px14px → 12px/6px10px），
    PC 默认宽度下一行能放下 6 个渠道按钮（实测阈值见下方媒体查询注释）。 */
 .panel-actions-wrap .btn { font-size: 12px; padding: 6px 10px; }
@@ -107,17 +114,37 @@ body {
 .btn:hover { background: #f0f2f5; }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
 .btn.primary:hover { background: var(--primary-hover); }
-.btn.primary.alt { background: #0891b2; border-color: #0891b2; }
-.btn.primary.alt:hover { background: #0e7490; }
+/* 默认兜底色：中性石板灰。原先写死 #0891b2，与 qwenwork/zcode 的渠道色
+   完全相同，导致「TraeWork」「自定义模型」等未带修饰类的按钮和它们撞色。 */
+.btn.primary.alt { background: var(--ch-custom); border-color: var(--ch-custom); }
+/* 悬停效果对全部渠道按钮生效：逐渠道再写一遍 :hover 只会多出 22 条重复规则。 */
+.btn.primary.alt:hover { filter: brightness(0.88); }
+/* 渠道按钮配色：类名 = CH_CLASS 短类名，颜色一律取 --ch-*（与徽章/折线图同源）。
+   集中在此处维护：原先散在文件各处（跟 qwenwork 的媒体查询、cline 的响应式段混在
+   一起），漏改一处就会静默落在兜底色上。新增渠道时这里补一行即可。 */
+.btn.primary.alt.wb { background: var(--ch-wb); border-color: var(--ch-wb); }
+.btn.primary.alt.wbai { background: var(--ch-wbai); border-color: var(--ch-wbai); }
+.btn.primary.alt.trae { background: var(--ch-trae); border-color: var(--ch-trae); }
+.btn.primary.alt.traecode { background: var(--ch-traecode); border-color: var(--ch-traecode); }
 .btn.primary.alt.qoder { background: var(--ch-qoder); border-color: var(--ch-qoder); }
-.btn.primary.alt.qoder:hover { background: #be185d; }
 .btn.primary.alt.qodercn { background: var(--ch-qodercn); border-color: var(--ch-qodercn); }
-.btn.primary.alt.qodercn:hover { background: #a21caf; }
 .btn.primary.alt.qodercom { background: var(--ch-qodercom); border-color: var(--ch-qodercom); }
-.btn.primary.alt.qodercom:hover { background: #7c2d12; }
-/* 智谱清言：靛蓝（原品牌蓝与 WorkBuddyCN 蓝同系，为图表可辨性改靛蓝） */
+.btn.primary.alt.qwenwork { background: var(--ch-qwenwork); border-color: var(--ch-qwenwork); }
 .btn.primary.alt.glm { background: var(--ch-glm); border-color: var(--ch-glm); }
-.btn.primary.alt.glm:hover { background: #3730a3; }
+.btn.primary.alt.monkeycode { background: var(--ch-monkeycode); border-color: var(--ch-monkeycode); }
+.btn.primary.alt.raccoon { background: var(--ch-raccoon); border-color: var(--ch-raccoon); }
+.btn.primary.alt.loomy { background: var(--ch-loomy); border-color: var(--ch-loomy); }
+.btn.primary.alt.officeace { background: var(--ch-officeace); border-color: var(--ch-officeace); }
+.btn.primary.alt.oczen { background: var(--ch-oczen); border-color: var(--ch-oczen); }
+.btn.primary.alt.kilo { background: var(--ch-kilo); border-color: var(--ch-kilo); }
+.btn.primary.alt.minimax { background: var(--ch-minimax); border-color: var(--ch-minimax); }
+.btn.primary.alt.lobsterai { background: var(--ch-lobsterai); border-color: var(--ch-lobsterai); }
+.btn.primary.alt.zcode { background: var(--ch-zcode); border-color: var(--ch-zcode); }
+.btn.primary.alt.gemini { background: var(--ch-gemini); border-color: var(--ch-gemini); }
+.btn.primary.alt.codearts { background: var(--ch-codearts); border-color: var(--ch-codearts); }
+.btn.primary.alt.cline { background: var(--ch-cline); border-color: var(--ch-cline); }
+.btn.primary.alt.custom { background: var(--ch-custom); border-color: var(--ch-custom); }
+
 /* 智谱清言登录弹层步骤列表 */
 .glm-steps { margin: 4px 0 8px; padding-left: 20px; font-size: 13px; line-height: 1.9; }
 .glm-steps code { background: #f0f2f5; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
@@ -169,6 +196,12 @@ body {
 .cs-chip.clickable.on { border-color: var(--primary); background: #eff6ff; }
 .cs-chip.cs-all { padding: 3px 10px; }
 .cs-chip.cs-all .cs-n { color: var(--primary); }
+/* 「不适用」开关 chip：默认收起态用虚线边框与弱色，表明它是开关而不是一个渠道；
+   展开后（.on）转实线 + 主题色，与渠道筛选选中态同源。 */
+.cs-chip.cs-na { border-style: dashed; }
+.cs-chip.cs-na .cs-n { color: var(--muted); }
+.cs-chip.cs-na.on { border-style: solid; }
+.cs-chip.cs-na.on .cs-n { color: var(--primary); }
 /* 账号筛选后隐藏的卡片（applyAcctFilter 控制） */
 .acct-grid .acct-card.hidden { display: none; }
 
@@ -200,6 +233,11 @@ body {
 .acct-card .acct-ops { display: flex; gap: 4px; justify-content: flex-end; }
 
 .badge { font-size: 10px; padding: 2px 7px; border-radius: 10px; color: #fff; white-space: nowrap; }
+/* 渠道徽章配色：类名 = CH_CLASS 短类名，颜色一律取 --ch-*。
+   这里只是「无 JS 兜底」：真正渲染走 app.js 的 chBadge()（内联 background = chColor()），
+   自定义渠道的徽章底色由 chBadge 内联覆盖，故 .badge.custom 仅是兜底值。
+   集中在此维护，新增渠道时这里补一行即可（散在各处时曾出现同一规则被写两遍、
+   后一条 hex 静默覆盖变量版的情况）。 */
 .badge.wb { background: var(--ch-wb); }
 .badge.wbai { background: var(--ch-wbai); }
 .badge.trae { background: var(--ch-trae); }
@@ -208,6 +246,20 @@ body {
 .badge.qoder { background: var(--ch-qoder); }
 .badge.qodercn { background: var(--ch-qodercn); }
 .badge.qodercom { background: var(--ch-qodercom); }
+.badge.qwenwork { background: var(--ch-qwenwork); }
+.badge.glm { background: var(--ch-glm); }
+.badge.monkeycode { background: var(--ch-monkeycode); }
+.badge.raccoon { background: var(--ch-raccoon); }
+.badge.loomy { background: var(--ch-loomy); }
+.badge.officeace { background: var(--ch-officeace); }
+.badge.oczen { background: var(--ch-oczen); }
+.badge.kilo { background: var(--ch-kilo); }
+.badge.minimax { background: var(--ch-minimax); }
+.badge.lobsterai { background: var(--ch-lobsterai); }
+.badge.zcode { background: var(--ch-zcode); }
+.badge.gemini { background: var(--ch-gemini); }
+.badge.codearts { background: var(--ch-codearts); }
+.badge.cline { background: var(--ch-cline); }
 .badge.custom { background: var(--ch-custom); }
 
 .tag { font-size: 10px; padding: 2px 7px; border-radius: 10px; white-space: nowrap; }
@@ -332,18 +384,8 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 .fees table { width: 100%; border-collapse: collapse; }
 .fees th, .fees td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 .fees th { color: var(--muted); font-weight: 500; font-size: 12px; }
-.fees .ch-header td {
-  background: #f8fafc; font-weight: 600; font-size: 13px;
-  padding: 8px 10px; border-bottom: 2px solid var(--border);
-}
-.fees .ch-header.wb td { color: var(--ch-wb); }
-.fees .ch-header.wbai td { color: var(--ch-wbai); }
-.fees .ch-header.trae td { color: var(--ch-trae); }
-.fees .ch-header.traecode td { color: var(--ch-traecode); }
-.fees .ch-header.qoder td { color: var(--ch-qoder); }
-.fees .ch-header.qodercn td { color: var(--ch-qodercn); }
-.fees .ch-header.qodercom td { color: var(--ch-qodercom); }
-.btn.alt.wbai { background: var(--ch-wbai); border-color: var(--ch-wbai); color: #fff; }
+/* 渠道色在费率表上的落点是「渠道 tab」（.fees-tab）而非表头行：R82 改成 tab
+   布局后，原先的 .fees .ch-header.x 表头规则已无渲染点，连同 23 条渠道色一起删除。 */
 .fees .note { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
 
 /* 模型查找入口：标题行内的放大镜按钮（比默认 icon-btn 小一号，避免抬胀标题行） */
@@ -953,77 +995,7 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
   .config-grid { grid-template-columns: 1fr; }
   .config-right { padding-left: 0; border-left: none; border-top: 1px solid var(--border); padding-top: 14px; }
 }
-/* qwenwork 千问办公渠道色（青蓝，与紫系区分） */
-.btn.primary.alt.qwenwork { background: var(--ch-qwenwork); border-color: var(--ch-qwenwork); }
-.btn.primary.alt.qwenwork:hover { background: #155e75; }
-.badge.qwenwork { background: var(--ch-qwenwork); }
-.fees .ch-header.qwenwork td { color: var(--ch-qwenwork); }
-.badge.glm { background: var(--ch-glm); }
-.fees .ch-header.glm td { color: var(--ch-glm); }
 
-/* monkeycode MonkeyCode 平台托管模型渠道色（草绿，与紫/蓝/青系区分） */
-.btn.primary.alt.monkeycode { background: var(--ch-monkeycode); border-color: var(--ch-monkeycode); }
-.btn.primary.alt.monkeycode:hover { background: #4d7c0f; }
-.badge.monkeycode { background: var(--ch-monkeycode); }
-.fees .ch-header.monkeycode td { color: var(--ch-monkeycode); }
-
-/* raccoon 小浣熊渠道色（取客户端 branding 的紫罗兰 #8E6BF2） */
-.btn.primary.alt.raccoon { background: var(--ch-raccoon); border-color: var(--ch-raccoon); }
-.btn.primary.alt.raccoon:hover { background: #7c56e8; }
-.badge.raccoon { background: var(--ch-raccoon); }
-.fees .ch-header.raccoon td { color: var(--ch-raccoon); }
-
-/* loomy 讯飞 Loomy 渠道色（橙，与蓝/紫/青系区分） */
-.btn.primary.alt.loomy { background: var(--ch-loomy); border-color: var(--ch-loomy); }
-.btn.primary.alt.loomy:hover { background: #c2410c; }
-.badge.loomy { background: var(--ch-loomy); }
-.fees .ch-header.loomy td { color: var(--ch-loomy); }
-
-/* officeace 华为云果办渠道色（华为红） */
-.btn.primary.alt.officeace { background: var(--ch-officeace); border-color: var(--ch-officeace); }
-.btn.primary.alt.officeace:hover { background: #a9081f; }
-.badge.officeace { background: var(--ch-officeace); }
-.fees .ch-header.officeace td { color: var(--ch-officeace); }
-
-/* oczen：OpenCodeZen 匿名通道（暗灰蓝，与其它紫/青系区分，弱化「固定账号」观感） */
-.badge.oczen { background: var(--ch-oczen); }
-.fees .ch-header.oczen td { color: var(--ch-oczen); }
-.badge.oczen { background: #475569; }
-.fees .ch-header.oczen td { color: #475569; }
-
-/* kilo：Kilo AI 免费池（深青绿；同为免密渠道，需与 oczen 的灰蓝区分开） */
-.badge.kilo { background: #0f766e; }
-.fees .ch-header.kilo td { color: #0f766e; }
-
-/* minimax：MiniMax Code（紫；账号渠道，与其它紫/青系渠道区分） */
-.btn.primary.alt.minimax { background: #7c3aed; border-color: #7c3aed; }
-.btn.primary.alt.minimax:hover { background: #6d28d9; }
-.badge.minimax { background: #7c3aed; }
-.fees .ch-header.minimax td { color: #7c3aed; }
-
-/* lobsterai：LobsterAI（有道龙虾，橙；与 officeace 的华为红区分开） */
-.btn.primary.alt.lobsterai { background: #ea580c; border-color: #ea580c; }
-.btn.primary.alt.lobsterai:hover { background: #c2410c; }
-.badge.lobsterai { background: #ea580c; }
-.fees .ch-header.lobsterai td { color: #ea580c; }
-
-/* zcode：ZCode（智谱，青蓝；与 glm 的色区分开） */
-.btn.primary.alt.zcode { background: #0891b2; border-color: #0891b2; }
-.btn.primary.alt.zcode:hover { background: #0e7490; }
-.badge.zcode { background: #0891b2; }
-.fees .ch-header.zcode td { color: #0891b2; }
-
-/* gemini：Gemini（Google，蓝；与其它渠道色区分开） */
-.btn.primary.alt.gemini { background: #2563eb; border-color: #2563eb; }
-.btn.primary.alt.gemini:hover { background: #1d4ed8; }
-.badge.gemini { background: #2563eb; }
-.fees .ch-header.gemini td { color: #2563eb; }
-
-/* codearts：CodeArts（华为云，玫红；与 officeace 的华为红区分开） */
-.btn.primary.alt.codearts { background: #db2777; border-color: #db2777; }
-.btn.primary.alt.codearts:hover { background: #be185d; }
-.badge.codearts { background: #db2777; }
-.fees .ch-header.codearts td { color: #db2777; }
 /* credit-na 积分「不适用」文案（匿名通道无积分） */
 .credit-na { color: var(--muted, #94a3b8); font-style: italic; }
 
@@ -1105,6 +1077,17 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
   font-weight: 600;
   color: #52525b;
 }
+/* 标题里的 ? 角标：span 自身改成 inline-flex + center，让圆圈与中文按**中心**对齐。
+   为什么不能只靠 .help-mark 的 vertical-align: middle：那是按 x-height 中线对齐，
+   而中文是满格方块（字形盒顶到 baseline 上方一整个 em），两者中心差约 1.5px，
+   截图里圆圈明显偏下（2026-10-19 用户指出「那个问号没有居中」）。
+   也不用固定像素微调（如 top:-1.5px）：实测偏差随字号变（11px→1.06px、16px→1.73px），
+   写死某个值只在 13px 准。flex 居中与字号无关，11~28px 实测偏差 ≤0.45px（亚像素）。
+   只作用于标题这一处，其余 .help-mark 都在 align-items:center 的 flex 行里，本来就居中。 */
+#mtabStats .st-sec-head > span:first-child {
+  display: inline-flex;
+  align-items: center;
+}
 #mtabStats .st-sec-info {
   /* 里程碑计数靠右（Token 多天行插在标题与它之间，用 margin-left:auto 推右） */
   margin-left: auto;
@@ -1128,10 +1111,10 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 #mtabStats .st-plat-credits,
 #mtabStats .st-plat-in,
 #mtabStats .st-plat-out,
+#mtabStats .st-plat-expd,
 #mtabStats .st-plat-tokens,
 #mtabStats .st-plat-exp,
 #mtabStats .st-plat-no,
-#mtabStats .st-sum-val,
 #mtabStats .st-token .st-tk-val,
 #mtabStats .st-idx,
 #mtabStats .st-mono,
@@ -1139,32 +1122,13 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 #mtabStats .st-ex-date,
 #mtabStats .st-logbox { font-variant-numeric: tabular-nums; }
 
-/* 全局汇总横条：标签 + 等宽数值 + 小字注解横向排布，点号分隔，窄屏换行 */
-#mtabStats .st-sum {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 0;
-  margin-top: 7px;
-  padding: 6px 9px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: #f7f8fa;
-  font-size: 11.5px;
-  color: var(--muted);
-  line-height: 1.5;
-}
-#mtabStats .st-sum > .st-sum-item { white-space: nowrap; }
-#mtabStats .st-sum > .st-sum-item::after { content: "·"; color: #d4d8e0; margin: 0 9px; }
-#mtabStats .st-sum > .st-sum-item:last-child::after { content: ""; margin: 0; }
-#mtabStats .st-sum-val { margin-left: 5px; font-size: 13px; font-weight: 600; color: var(--text); }
-#mtabStats .st-sum-val.ok { color: var(--ok); }    /* 收入积分 */
-#mtabStats .st-sum-val.warn { color: var(--warn); }  /* 消耗积分 / Token */
-#mtabStats .st-sum-val.pur { color: #7c3aed; }     /* 总额度（资产） */
-#mtabStats .st-sum-val.risk { color: var(--danger); } /* 今日到期（今晚作废） */
-#mtabStats .st-sum-sub { font-size: 10px; color: #a1a1aa; }
-#mtabStats .st-sum-sub::before { content: "（"; }
-#mtabStats .st-sum-sub::after { content: "）"; }
+/* （旧汇总横条 st-sum 已删：与合计行重复。合计行承接全部信息量：
+/* （旧汇总横条 st-sum 已删：与合计行重复。合计行承接全部信息量：
+   当前积分 = 资产紫，消耗 Token = 琥珀，消耗列内嵌「精确」小注。） */
+#mtabStats .st-plat-row.st-plat-sum-row .st-plat-credits { color: #7c3aed; font-size: 12.5px; }
+#mtabStats .st-plat-row.st-plat-sum-row .st-plat-tokens { color: var(--warn); }
+#mtabStats .st-plat-sub { font-size: 10px; color: #a1a1aa; font-weight: 400; }
+#mtabStats .st-plat-row.st-plat-sum-row .st-plat-slot { color: #52525b; }
 
 /* 平台表：grid 固定列宽 + 满高右边框做竖线。
    中列按内容量收窄（固定 px）、末列弹性吸收剩余并左对齐——避免「数字浮在空白里」。
@@ -1172,7 +1136,10 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 #mtabStats .st-plat { margin-top: 8px; }
 #mtabStats .st-plat-row {
   display: grid;
-  grid-template-columns: 28px 150px 52px 100px 80px 80px 112px 84px 84px 1fr;
+  /* 列宽：JS fitPlatCols 渲染后实测每列最宽内容，经容器变量 --plat-cols 覆盖
+     （数字涨到千/万位列宽自动加宽）；括号内为静态兑底（首渲染/隐藏时），
+     今日消耗 96px 容纳合计行「(精 xxx.xx)」小注，今日作废 72px 容纳三位数+分 */
+  grid-template-columns: var(--plat-cols, 28px minmax(150px, 1fr) 52px 100px 80px 96px 72px 112px 84px 84px 84px);
   font-size: 12px;
   white-space: nowrap;
   border-bottom: 1px solid rgba(23, 23, 23, 0.08);
@@ -1194,6 +1161,7 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 #mtabStats .st-plat-row.st-plat-head .st-plat-credits,
 #mtabStats .st-plat-row.st-plat-head .st-plat-in,
 #mtabStats .st-plat-row.st-plat-head .st-plat-out,
+#mtabStats .st-plat-row.st-plat-head .st-plat-expd,
 #mtabStats .st-plat-row.st-plat-head .st-plat-tokens,
 #mtabStats .st-plat-row.st-plat-head .st-plat-exp {
   color: #a1a1aa;
@@ -1208,11 +1176,15 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 #mtabStats .st-plat-credits,
 #mtabStats .st-plat-in,
 #mtabStats .st-plat-out,
+#mtabStats .st-plat-expd,
 #mtabStats .st-plat-tokens,
 #mtabStats .st-plat-exp { font-size: 11.5px; }
 #mtabStats .st-plat-credits { color: var(--text); font-size: 12px; font-weight: 600; }
 #mtabStats .st-plat-in { color: var(--ok); }
 #mtabStats .st-plat-out { color: var(--warn); }
+/* 今日作废：已到期消失的额度，用 danger 色与「今日消耗」的 warn 色区分开
+   （两者语义相反：一个是真花掉，一个是没花就没了） */
+#mtabStats .st-plat-expd { color: var(--danger); }
 #mtabStats .st-plat-tokens { color: #52525b; }
 #mtabStats .st-plat-exp { color: #52525b; }
 #mtabStats .st-plat-exp.st-risk { color: var(--danger); font-weight: 600; }
@@ -1223,24 +1195,29 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
   border-top: 1px solid rgba(23, 23, 23, 0.08);
   font-weight: 600;
 }
+/* （旧汇总横条 st-sum 已删：与合计行重复。合计行承接全部信息量：
+   当前积分 = 资产紫，消耗 Token = 琥珀，消耗列内嵌「精确」小注。） */
+#mtabStats .st-plat-sub { font-size: 10px; color: #a1a1aa; font-weight: 400; }
 #mtabStats .st-plat-row.st-plat-sum-row .st-plat-slot { color: #52525b; }
 
 /* Token 多天行（标题右侧，虚线分隔，数值蓝色等宽） */
 #mtabStats .st-token {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
+  flex-wrap: nowrap; /* 单行条。极窄时整条截尾（overflow:hidden），
+     不让条目各自等比压缩出满屏 …；相邻的里程碑/上次更新自带 ellipsis 会先收缩 */
   gap: 2px 0;
   margin-left: 14px;
   padding-left: 12px;
   border-left: 1px dashed var(--border);
   min-width: 0;
+  overflow: hidden;
   font-size: 10.5px;
   font-weight: 400;
   color: var(--muted);
   line-height: 1.5;
 }
-#mtabStats .st-token > .st-tk-item { white-space: nowrap; }
+#mtabStats .st-token > .st-tk-item { white-space: nowrap; flex-shrink: 0; }
 #mtabStats .st-token > .st-tk-item::after { content: "·"; color: var(--border); margin: 0 6px; }
 #mtabStats .st-token > .st-tk-item:last-child::after { content: ""; margin: 0; }
 #mtabStats .st-token .st-tk-val { color: var(--primary); font-size: 11px; }
@@ -1301,7 +1278,11 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 /* 最近临期（块级单元格 + 满高右边框竖线，末列弹性左对齐） */
 #mtabStats .st-ex-row {
   display: grid;
-  grid-template-columns: 30px 110px 168px 100px 96px 1fr;
+  /* 到期时刻列要装下完整「2026-10-20 00:00:00」（19 字符）。
+     实测该串在 11.5px 系统字体下**内容宽 160.4px**，加 10px×2 内边距 = 180.4px，
+     给 182px 留 2px 余量。此前给 142px 仍被截（scrollWidth 148 > clientWidth 141），
+     不能按字符数估算，必须按实测内容宽（2026-10-19 用户两次指出截断）。 */
+  grid-template-columns: 30px 110px 150px 182px 96px 1fr;
   font-size: 12px;
   line-height: 1.5;
   white-space: nowrap;
@@ -1328,14 +1309,30 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 #mtabStats .st-ex-row.st-ex-head > span { padding: 4px 10px; }
 #mtabStats .st-ex-name { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 #mtabStats .st-ex-plat-slot { overflow: hidden; }
-#mtabStats .st-ex-date { color: #52525b; font-size: 11.5px; }
+/* 到期时刻列禁止省略：完整时间本身就是信息，截断后无法判断是哪个时刻。
+   注意必须同时压掉 .st-ex-row > span 上的 overflow:hidden（子选择器优先级
+   低于 .st-ex-row > span 的同级声明时会被覆盖，故这里显式写 overflow:visible）。 */
+#mtabStats .st-ex-row > .st-ex-date {
+  color: #52525b; font-size: 11.5px;
+  overflow: visible; text-overflow: clip;
+}
 #mtabStats .st-ex-days { color: #52525b; }
 #mtabStats .st-ex-amt { color: #52525b; overflow: hidden; text-overflow: ellipsis; }
+/* 最近临期配色按紧迫度分三档（2026-10-19 用户定义）：
+   今天到期 = 红（来不及了，现在就得处理）；明天到期 = 黄（还有一天）；更远 = 不上色。
+   此前按 risk（会不会作废）上色，7 天内的行全红——135 小时后到期的也红，
+   一片警示等于没有警示。 */
 #mtabStats .st-ex-row.st-risk { color: var(--danger); font-weight: 600; }
 #mtabStats .st-ex-row.st-risk .st-ex-tag,
 #mtabStats .st-ex-row.st-risk .st-ex-days,
 #mtabStats .st-ex-row.st-risk .st-ex-date,
 #mtabStats .st-ex-row.st-risk .st-ex-amt { color: var(--danger); }
+
+#mtabStats .st-ex-row.st-warn { color: var(--warn); font-weight: 600; }
+#mtabStats .st-ex-row.st-warn .st-ex-tag,
+#mtabStats .st-ex-row.st-warn .st-ex-days,
+#mtabStats .st-ex-row.st-warn .st-ex-date,
+#mtabStats .st-ex-row.st-warn .st-ex-amt { color: var(--warn); }
 
 /* 使用中 / 接棒顺序 */
 #mtabStats .st-rot-row {
@@ -1418,16 +1415,10 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 #mtabStats .st-ab-sum.st-ab-err { color: #a16207; background: #fef9c3; border-color: #fde68a; }
 
 @media (max-width: 640px) {
-  #mtabStats .st-plat-row { grid-template-columns: 24px 96px 40px 76px 60px 60px 84px 64px 64px 1fr; font-size: 11px; }
+  #mtabStats .st-plat-row { font-size: 11px; } /* 列宽统一走 --plat-cols 动态实测，窄屏字号缩小后重测自然适配 */
   #mtabStats .st-ex-row { grid-template-columns: 24px 88px 120px 96px 88px 1fr; font-size: 11px; }
   #mtabStats .st-ab-row { grid-template-columns: 24px 64px 88px 110px 1fr 76px 64px; font-size: 11px; }
 }
-
-/* cline：Cline 免费池渠道（深绿，与既有紫/青/蓝系均不冲突） */
-.btn.primary.alt.cline { background: var(--ch-cline); border-color: var(--ch-cline); }
-.btn.primary.alt.cline:hover { background: #166534; }
-.badge.cline { background: var(--ch-cline); }
-.fees .ch-header.cline td { color: var(--ch-cline); }
 
 /* ==========================================================================
    响应式适配（手机/平板竖屏）

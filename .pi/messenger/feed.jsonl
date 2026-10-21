@@ -49,3 +49,6 @@
 {"ts":"2026-10-21T01:56:50.607Z","type":"join","agent":"PureQuartz"}
 {"ts":"2026-10-21T01:56:57.190Z","type":"leave","agent":"PureQuartz"}
 {"ts":"2026-10-21T01:56:57.258Z","type":"join","agent":"JadeNova"}
+{"ts":"2026-10-21T02:01:45.124Z","type":"commit","agent":"JadeNova","preview":"auto: feed.jsonl 合并前落盘（pre-upgrade-20261021）"}
+{"ts":"2026-10-21T02:05:42.601Z","type":"edit","agent":"JadeNova","target":"AGENTS.md"}
+{"ts":"2026-10-21T02:06:20.648Z","type":"edit","agent":"JadeNova","target":".gitignore"}

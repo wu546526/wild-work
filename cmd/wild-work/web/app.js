@@ -197,7 +197,7 @@ function renderModelSearch(q) {
         ? `<span title="上下文窗口：${esc(fmtTokensCompact(m.context_window))} tokens（${m.hand_measured ? "本工具实测，仅供参考" : "上游接口返回"}）">(${esc(fmtTokensCompact(m.context_window))}${m.hand_measured ? "*" : ""})</span>` : "";
       const rate = m.free ? "Free" : (m.priced ? `x${m.rate.toFixed(2)}` : "unknown");
       return `<div class="ms-row" data-mid="${esc(full)}" role="button" tabindex="0" title="点击复制完整模型 ID：${esc(full)}">`
-        + `<span class="badge ${chClass(ch)}">${esc(chLabel(ch))}</span>`
+        + chBadge(ch)
         + `<span class="ms-name">${esc(short)}</span>`
         + `<span class="ms-tags">${ctx}${caps}${eff}</span>`
         + `<span class="ms-rate">${esc(rate)}</span>`
@@ -247,7 +247,7 @@ function pkItemHTML(x, kw) {
     ? esc(m.reasoning_efforts.join("·")) + (m.default_reasoning_effort ? `（默认 ${esc(m.default_reasoning_effort)}）` : "") : "";
   const rate = m.free ? "Free" : (m.priced ? `x${(+m.rate).toFixed(2)}` : "unknown");
   return `<div class="pk-item pk-rich" data-id="${esc(x.full)}" title="点击选用 ${esc(x.full)}">`
-    + `<div class="pk-line1"><span class="badge ${chClass(x.ch)}">${esc(chLabel(x.ch))}</span><span class="id">${pkHl(x.full, kw)}</span><span class="rate">${esc(rate)}</span></div>`
+    + `<div class="pk-line1">${chBadge(x.ch)}<span class="id">${pkHl(x.full, kw)}</span><span class="rate">${esc(rate)}</span></div>`
     + `<div class="pk-line2">${ctx}${caps}${eff ? `<span class="pk-eff">${eff}</span>` : ""}</div></div>`;
 }
 function attachModelPicker(input, opts) {
@@ -548,27 +548,45 @@ function renderCreditDetail() {
   }
 
   const items = d.items.slice();
-  // 临期判定与后端 ExpiringWithin 同口径：北京时间墙钟 now + 阈值天数，到期日当天零点前即临期。
+  // 临期判定与后端 provider.ExpireWithinDays 同口径：**自然日**（阈值天数内到期）。
+  // 判据 = 失效时刻 - 零点宽限 所属自然日 ≤ 今天+days（次日 00:00 失效算今日）。
   const expDays = state.expiring_days || 1;
-  const expDeadline = Date.now() + expDays * 24 * 3600 * 1000;
-  // expireAnchorUtc 到期锚点的真实 UTC 毫秒，与后端 provider.expireAnchor 同口径：
-  //   日期粒度（YYYY-MM-DD）= UTC+8 该日零点（后端「到期日 ≤ 明天」的宽松判据）；
-  //   RFC3339 = 精确时刻（如 gemini 的 5 小时/周配额窗口重置时间）。
+  // expireInstantUtc 失效时刻的真实 UTC 毫秒，与后端 provider.ExpireInstant 同口径：
+  //   日期粒度（YYYY-MM-DD）= 该日全天可用 ⇒ **次日 00:00（UTC+8）**才失效；
+  //   RFC3339 = 精确时刻（如 gemini 的配额窗口重置、workbuddy 的 CycleEndTime）。
   // 解析不出返回 null（该条目无到期信息）。旧实现用 split("-") + Number()，遇到
   // RFC3339 会得到 NaN 静默退化，故统一收口到这里。
-  const expireAnchorUtc = (s) => {
+  const EXPIRE_MIDNIGHT_GRACE_MS = 5 * 60 * 1000; // 与后端 expireMidnightGrace 同值
+  const expireInstantUtc = (s) => {
     if (!s) return null;
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-    if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3]) - 8 * 3600 * 1000;
+    // 纯日期：该日全天可用 ⇒ 次日零点失效（后端 ExpireInstant 的 t.AddDate(0,0,1)）
+    if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3] + 1) - 8 * 3600 * 1000;
     const t = Date.parse(s);
     return Number.isNaN(t) ? null : t;
   };
+  // 失效时刻所属「自然日」的 UTC 毫秒（已扣零点宽限）：次日 00:00:03 归前一天。
+  const expireDayUtc = (s) => {
+    const ms = expireInstantUtc(s);
+    if (ms === null) return null;
+    const d = new Date(ms - EXPIRE_MIDNIGHT_GRACE_MS + 8 * 3600 * 1000);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - 8 * 3600 * 1000;
+  };
+  const nowCst = new Date(Date.now() + 8 * 3600 * 1000);
+  const todayUtc = Date.UTC(nowCst.getUTCFullYear(), nowCst.getUTCMonth(), nowCst.getUTCDate()) - 8 * 3600 * 1000;
+  // 临期：失效自然日 ≤ 今天 + expDays 天（含），且尚未失效
+  const isExpiring = (s) => {
+    const day = expireDayUtc(s), inst = expireInstantUtc(s);
+    if (day === null || inst === null) return false;
+    if (inst <= Date.now()) return false;
+    return day <= todayUtc + expDays * 24 * 3600 * 1000;
+  };
   // 排序：临期（可消耗、有剩余、窗口内到期）→ 可用 → 已用完/不可用/仅展示垫底；组内按到期日升序。
   const expUtcOf = (it) => {
-    const ms = expireAnchorUtc(it.expire_at);
+    const ms = expireInstantUtc(it.expire_at);
     return ms === null ? Infinity : ms;
   };
-  const groupOf = (it) => (it.usable && it.remain > 0) ? (expUtcOf(it) < expDeadline ? 0 : 1) : 2;
+  const groupOf = (it) => (it.usable && it.remain > 0) ? (isExpiring(it.expire_at) ? 0 : 1) : 2;
   items.sort((a, b) => groupOf(a) - groupOf(b) || expUtcOf(a) - expUtcOf(b));
   const pages = Math.max(1, Math.ceil(items.length / DETAIL_PAGE_SIZE));
   const page = Math.min(Math.max(0, detailState.page), pages - 1);
@@ -620,9 +638,9 @@ function renderCreditDetail() {
     // 整行淡红底 + 到期日红字 + 临期红章；已用完（remain=0）不标临期，避免与汇总口径打架。
     let expCell = "-", expCellCls = "";
     if (it.usable && it.remain > 0 && it.expire_at) {
-      const expUtc = expireAnchorUtc(it.expire_at);
+      const expUtc = expireInstantUtc(it.expire_at);
       if (expUtc !== null) {
-        if (expUtc < expDeadline) {
+        if (isExpiring(it.expire_at)) {
           expCell = `${esc(it.expire_at)}<span class="detail-exp-tag" title="${expDays} 天内到期，优先消耗">临期</span>`;
           expCellCls = ' class="detail-exp"';
           cls = ' class="detail-exp-row"';
@@ -714,22 +732,61 @@ const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traec
 const chLabel = (k) => CH_LABEL[k] || k;
 const chClass = (k) => CH_CLASS[k] || "custom";
 // ---------- 图表配色：与徽章同源，但保证同图任意两条线颜色可辨 ----------
-// 自定义渠道无品牌色，多个自定义渠道若共用 --ch-custom 会完全撞色；
-// 按渠道名稳定哈希从高区分度色板取色（刷新/重启不变，图表间一致）。
-const CUSTOM_PALETTE = ["#e07a1f", "#0ea5e9", "#d946ef", "#84cc16", "#f43f5e", "#14b8a6", "#a855f7", "#eab308", "#64748b", "#ec4899"];
-function stableHash(s) {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-  return Math.abs(h);
+// 自定义渠道无品牌色，多个自定义渠道若共用 --ch-custom 会完全撞色，故按
+// 「在 state.custom_channels 里的序号」用黄金角均分色相（不绑品牌色）。
+// 不用固定长度色池：色池在渠道数超过池长时必然撞色，哈希取模也可能让少量
+// 渠道就落进同一桶。黄金角（137.508°）保证任意数量下相邻序号色相间隔最大；
+// 明度从 42% 往下压到白字对比 ≥4.5（黄/绿色相天然更亮，需压更多）。
+// ⚠️ 这些色只保证**彼此**可辨，与内建 --ch-* 色板存在 ΔE2000 < 7 的近邻
+//   （前几个序号恰好贴着 officeace / cline / traecode / minimax），同图出现时
+//   仍可能混淆 —— 内建色板改色后需重新核对这一交叉。
+const CUSTOM_GOLDEN_ANGLE = 137.508;
+const _customColorCache = {};
+function relLuminance(hex) {
+  const v = [1, 3, 5].map((i) => parseInt(hex.substr(i, 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+  return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+}
+function customChannelColor(k, list) {
+  // list 显式传入用于「自定义渠道编辑弹窗」：那里渲染的是 editCustomChannels（未保存的
+  // 新渠道也在里面），不能读 state.custom_channels —— 否则新渠道一律 idx=0、全同色。
+  const arr = list || (state && state.custom_channels) || [];
+  const found = arr.findIndex((c) => c && c.name === k);
+  const idx = found < 0 ? arr.length : found;
+  // 缓存键必须带 idx：按序号取色，删/调序后同名渠道的色号会变，
+  // 只按渠道名缓存会返回过期颜色（两个渠道撞色且与列表序号对不上）。
+  const ck = `${k}#${idx}`;
+  if (_customColorCache[ck]) return _customColorCache[ck];
+  const hue = (idx * CUSTOM_GOLDEN_ANGLE) % 360;
+  // 明度从 42% 逐级下压，直到白字对比 ≥4.5（黄/绿最亮，要压到 28% 左右）
+  let hex = hslToHex(hue, 78, 42);
+  for (let l = 42; l >= 22; l--) {
+    hex = hslToHex(hue, 78, l);
+    if (1.05 / (relLuminance(hex) + 0.05) >= 4.5) break;
+  }
+  return (_customColorCache[ck] = hex);
 }
 const _chColorCache = {};
-function chColor(k) {
-  if (isCustomGroup(k)) return CUSTOM_PALETTE[stableHash(k) % CUSTOM_PALETTE.length];
+function chColor(k, list) {
+  if (isCustomGroup(k) || (list && list.some((c) => c && c.name === k))) {
+    return customChannelColor(k, list);
+  }
   const cls = CH_CLASS[k] || "custom";
   if (_chColorCache[cls]) return _chColorCache[cls];
   let v = "";
   try { v = getComputedStyle(document.documentElement).getPropertyValue(`--ch-${cls}`).trim(); } catch (e) { /* ignore */ }
   return (_chColorCache[cls] = v || "#6366f1");
+}
+
+// chBadge 渠道徽章的唯一渲染入口（R99）：
+//   底色一律取 chColor()，与折线图 series 同源——两处不可能漂移。
+//   内建渠道的 chColor() 读 --ch-<类名>（CSS 里仍有 .badge.x 做无 JS 兜底），
+//   自定义渠道读 customChannelColor() 的黄金角自适应色，故必须内联 background
+//   （否则它们全共用 .badge.custom 的单一革蓝，与图上颜色对不上）。
+// ⚠️ 全仓只此一处拼 badge 的 class 与底色：手写 `<span class="badge x">` 会让
+//   自定义渠道退回 .badge.custom、并让 applyAcctFilter 的类名反查失效。
+function chBadge(k, list) {
+  return `<span class="badge ${chClass(k)}" style="background:${chColor(k, list)}">${esc(chLabel(k))}</span>`;
 }
 // varyColor 同渠道第 i（0 起）个系列做颜色变体，避免同渠道多条线同色：
 // 明度阶梯 +14/-14/+28/-28... 封顶在 [22,78]；封顶后转色相偏移（每档 ±18°）继续拉开。
@@ -792,8 +849,17 @@ const hasWebLogin = (ch) => WEB_LOGIN_CHANNELS.has(ch);
 // Cline：app.cline.bot → 注册账号 → Account / API Keys 建 sk_ Key（见 internal/cline）。
 const PASTE_KEY_CHANNELS = new Set(["cline"]);
 const isPasteKey = (ch) => PASTE_KEY_CHANNELS.has(ch);
-// 无手动签到渠道的状态文案：国际版是「自动领日活奖励」，千问办公为「无签到」。
-const NO_CHECKIN_TAG = { workbuddyai: "自动领日活奖励", oczen: "不支持", kilo: "不支持", zcode: "不支持", gemini: "不支持", cline: "无签到" };
+// 无手动签到渠道的状态文案：每个在 NO_EXPLICIT_CHECKIN 里的渠道都要有一条
+// （漏写就落兜底的「无签到」，把「每日积分自动发放」说成「不支持」）。
+const NO_CHECKIN_TAG = {
+  workbuddyai: "自动领日活奖励",
+  qwenwork: "每日自动发放", // 积分由服务端 00:00 被动发放，无领取动作
+  oczen: "不支持",
+  kilo: "不支持",
+  zcode: "不支持",
+  gemini: "不支持",
+  cline: "无签到",
+};
 const noCheckinText = (g) => NO_CHECKIN_TAG[g] || "无签到";
 // 无积分概念的渠道（匿名通道）：积分区域显示「不适用」，并隐藏刷新积分/明细入口。
 // 内建名单只有 oczen/kilo/cline；自定义渠道（R66）同样无积分，但渠道名是用户配置的、
@@ -850,8 +916,11 @@ function creditsText(a) {
   return html;
 }
 
-// 渠道汇总固定顺序（与添加按钮布局一致；traecode 是别名池不单独出现，qoder 下线仅存量兜底）
-const CH_SUMMARY_ORDER = ["workbuddy", "workbuddyai", "traework", "qodercn", "qodercom", "qwenwork", "glm", "minimax", "lobsterai", "zcode", "gemini", "codearts", "cline", "officeace", "oczen", "kilo", "qoder"];
+// 渠道汇总固定顺序：与后端 feeChannelOrder（internal/app/app.go）同序，
+// 保持「账号卡片 → 汇总条 → 费率 tab」三处看到同一个渠道顺序。
+// ⚠️ 新增渠道必须同步此表：漏项会被 renderSummary 按字母序垫到最末
+//   （ui-static-check 有覆盖度断言）。qoder 已下线，仅为存量账号兜底留位。
+const CH_SUMMARY_ORDER = ["oczen", "kilo", "workbuddy", "workbuddyai", "qodercn", "qodercom", "traework", "traecode", "qwenwork", "glm", "cline", "monkeycode", "raccoon", "loomy", "minimax", "lobsterai", "zcode", "gemini", "codearts", "officeace", "qoder"];
 
 // renderSummary 渠道积分汇总条：每渠道一行「可用总积分 / 临期」，末尾合计。
 // 数据全部来自 state.accounts（pool 实时值），与账号卡片同源；
@@ -879,8 +948,14 @@ function renderSummary() {
 
   const fmt = (n) => n.toLocaleString("zh-CN");
   // 已知渠道按固定顺序，未知渠道（新增时）按字母序垫后，保证不丢行
-  const chs = CH_SUMMARY_ORDER.filter((k) => byCh[k])
+  let chs = CH_SUMMARY_ORDER.filter((k) => byCh[k])
     .concat(Object.keys(byCh).filter((k) => !CH_SUMMARY_ORDER.includes(k)).sort());
+  // 「不适用」渠道（无积分概念：oczen/kilo/cline/自定义渠道）默认不进汇总条：
+  // 它们的 chip 只有一句「不适用」，既不反映余额也不参与合计，纯噪声。
+  // 收起时改由末尾一枚开关 chip 汇总提示（点它原地展开），账号卡片同步收起。
+  const naChs = chs.filter((k) => byCh[k].na);
+  const naAccts = naChs.reduce((n, k) => n + byCh[k].n, 0);
+  if (!showNoCredit) chs = chs.filter((k) => !byCh[k].na);
 
   let total = 0, totalExp = 0, staleChs = 0;
   let html = `<span class="cs-title">积分汇总</span>`;
@@ -910,13 +985,25 @@ function renderSummary() {
     }
     const on = acctFilter === k ? " on" : "";
     html += `<span class="cs-chip clickable${on}" data-wg="${esc(k)}" role="button" tabindex="0"`
-      + ` title="点击筛选该渠道账号，再次点击取消"><span class="badge ${chClass(k)}">${esc(chLabel(k))}</span>`
+      + ` title="点击筛选该渠道账号，再次点击取消">${chBadge(k)}`
       + `<span class="cs-n">${c.n}号</span>${body}</span>`;
   }
   // 「全部」重置项：仅在有筛选时出现，点击清除筛选。整条不参与合计，故放在合计 chip 之前。
   if (acctFilter) {
     html += `<span class="cs-chip clickable cs-all" data-wg="" role="button" tabindex="0" title="显示全部账号">`
       + `<span class="cs-n">全部</span></span>`;
+  }
+  // 「不适用」开关：默认收起（只留这一枚），展开后上面会重新出现这些渠道的 chip。
+  // 入口刻意放在被隐藏 chip 的原位，不额外占工具栏一格（R103）。
+  if (naChs.length) {
+    const names = naChs.map(chLabel).join("、");
+    const naTitle = showNoCredit
+      ? `收起「不适用」渠道（${names}）及其账号卡片`
+      : `展开「不适用」渠道（${names}）：这些渠道无积分概念，余额恒为「不适用」`;
+    html += `<span class="cs-chip clickable cs-na${showNoCredit ? " on" : ""}" data-na-toggle="1"`
+      + ` role="button" tabindex="0" title="${esc(naTitle)}">`
+      + `<span class="cs-n">不适用</span><span class="cs-num">${naAccts}号</span>`
+      + `<span class="cs-n">${showNoCredit ? "收起" : "展开"}</span></span>`;
   }
   html += `<span class="cs-chip cs-total" title="各渠道可用积分合计（不含「不可用」、匿名通道与 Token 计量渠道）">`
     + `<span class="cs-title">合计</span><span class="cs-num">${fmt(total)}</span>`
@@ -930,22 +1017,68 @@ function renderSummary() {
 // 汇总条 chip 与账号卡片同源于 state.accounts，点某个渠道 chip 即筛选其账号卡片。
 let acctFilter = null;
 
+// showNoCredit 「不适用」账号（无积分概念的渠道：oczen/kilo/cline/自定义渠道）是否展开。
+// **默认收起**：这些卡片永远只有一句「不适用」，却各占一整张卡片位置、汇总条上还各占一枚
+// chip，页面上真正有余额的渠道反被稀释（2026-10-19 用户要求「不适用的默认隐藏掉，
+// 但有时候又得看一下」）。开关放在汇总条末尾的「不适用 N号」chip 上——被隐藏的正是那几枚
+// chip，展开入口就在原地，不额外占工具栏。选择持久化到 localStorage，刷新不弹回默认。
+const SHOW_NA_KEY = "acct-show-na";
+let showNoCredit = false;
+try { showNoCredit = localStorage.getItem(SHOW_NA_KEY) === "1"; } catch (e) { /* 存储不可用时保持默认收起 */ }
+function persistShowNoCredit() {
+  try { localStorage.setItem(SHOW_NA_KEY, showNoCredit ? "1" : "0"); } catch (e) { /* 忽略 */ }
+}
+// isNoCreditAcct 该账号是否「无积分概念」：以后端下发的 credits_na 为准（与汇总条同口径，
+// 含 R66 的自定义渠道动态判定），不在前端另维护一份渠道名单。
+const isNoCreditAcct = (a) => Boolean(a && a.credits_na);
+
+// toggleNoCredit 展开/收起「不适用」渠道与账号卡片。
+function toggleNoCredit() {
+  showNoCredit = !showNoCredit;
+  persistShowNoCredit();
+  // 收起时若正筛选着某个「不适用」渠道，必须先清筛选：否则筛选态指向已隐藏的渠道，
+  // 网格一片空白，而用来取消筛选的「全部」chip 也随汇总条一起消失了。
+  if (!showNoCredit && acctFilter
+      && (state.accounts || []).some((a) => isNoCreditAcct(a) && (a.group || "workbuddy") === acctFilter)) {
+    acctFilter = null;
+  }
+  // 重渲染账号卡片而不只改 class：hidden 的直接来源是 renderAccounts 里的 naHiddenClass，
+  // 只靠 applyAcctFilter 改 class 时，任何一次 render() 都会把收起态“覆盖回去”（两处各写一份
+  // 可见性就是漂移源）。重渲染卡片的代价很小，换来单一真相。
+  renderSummary();
+  renderAccounts();
+  applyAcctFilter();
+}
+
 // applyAcctFilter 按 acctFilter 显示/隐藏账号卡片（与汇总条 chip 联动）。
-// 逐张卡片读徽章的渠道类名反查（卡片本身不带 data-group，避免改动 renderAccounts 的既有结构）。
+// 逐张卡片读 data-group（由 renderAccounts 写入的**渠道 key**，不是 CSS 短类名）：
+//   自定义渠道的短类名一律是 custom，拿类名反查会把它们全归到同一个 key 上，
+//   而“点某渠道 chip 只留该渠道”本来就不能靠类名区分（R99）。
 function applyAcctFilter() {
   const grid = $("acctList");
   if (!grid) return;
+  let shown = 0;
   grid.querySelectorAll(".acct-card").forEach((card) => {
-    const badge = card.querySelector(".acct-top .badge");
-    const key = badge ? (CLS_KIND[badge.classList[1]] || "") : "";
-    const show = !acctFilter || key === acctFilter;
+    const key = card.dataset.group || "";
+    // 两道独立过滤，取「与」：① 渠道 chip 筛选；② 收起「不适用」账号。
+    // 必须同时判——筛选到某渠道时也不该把它被收起的「不适用」账号漏出来。
+    const naHidden = !showNoCredit && card.dataset.na === "1";
+    const show = !naHidden && (!acctFilter || key === acctFilter);
     card.classList.toggle("hidden", !show);
+    if (show) shown++;
   });
+  // 全部卡片都被收起时给出可执行的提示：留一片空白会被当成「账号丢了」。
+  const tip = $("acctHiddenTip");
+  if (tip) {
+    const total = grid.querySelectorAll(".acct-card").length;
+    const naTotal = grid.querySelectorAll('.acct-card[data-na="1"]').length;
+    const hide = total > 0 && shown === 0 && naTotal > 0;
+    tip.classList.toggle("hidden", !hide);
+    if (hide) {
+      tip.textContent = `已收起 ${naTotal} 个「不适用」账号（无积分概念的渠道）· 点汇总条末尾的「不适用」展开`;
+    }
+  }
 }
-
-// CLS_KIND 徽章 CSS 短类名 → 渠道 key 的反查表（与 CH_CLASS 互逆）。
-const CLS_KIND = {};
-for (const k of Object.keys(CH_CLASS)) CLS_KIND[CH_CLASS[k]] = k;
 
 // setAcctFilter 设置筛选并同步汇总条高亮与账号卡片可见性。
 function setAcctFilter(kind) {
@@ -959,6 +1092,8 @@ function bindSummaryFilter() {
   const el = $("creditSummary");
   if (!el) return;
   const pick = (target) => {
+    // 「不适用」开关走独立分支：它不是渠道筛选（没有 data-wg），点了要展开/收起整组。
+    if (target.closest("[data-na-toggle]")) { toggleNoCredit(); return; }
     const chip = target.closest(".cs-chip.clickable");
     if (!chip) return;
     setAcctFilter(chip.dataset.wg || null);
@@ -979,12 +1114,10 @@ function renderAccounts() {
   empty.classList.add("hidden");
 
   grid.innerHTML = state.accounts.map((a) => {
-    const group = chClass(a.group);
-    const groupName = chLabel(a.group);
     const noCheckin = noExplicitCheckin(a.group); // 无显式签到，签到按钮灰掉
     const noCheckinTitle = a.group === "workbuddyai"
       ? "无需手动签到：定时自动对话保活并领取日活奖励"
-      : `${groupName} 不支持手动签到`;
+      : `${chLabel(a.group)} 不支持手动签到`;
 
     const checkinTag = a.last_checkin_at
       ? `<span class="tag ${a.last_checkin_ok ? "ok" : "bad"}">${a.last_checkin_ok ? "签到成功" : "签到失败"}</span>`
@@ -1014,8 +1147,12 @@ function renderAccounts() {
     //   不给刷新积分/停用/删除入口——后端也会硬拒，避免用户白点一次。
     // - 自定义渠道（R66）：无积分/无签到，但账号可在设置里停用/删除，
     //   故保留停用/删除/改名入口，只去掉签到/刷新积分两个无意义按钮。
-    const noCredits = hasNoCredits(a.group);
+    // 判定优先用后端下发的 credits_na（单一真相），前端名单只作旧载荷的兜底。
+    const noCredits = isNoCreditAcct(a) || hasNoCredits(a.group);
     const fixedAcct = noCredits && !isCustomGroup(a.group);
+    // 默认收起的「不适用」卡片：渲染时就带上 hidden（而不是等 applyAcctFilter），
+    // 首帧不会先闪一排「不适用」再消失；applyAcctFilter 后续负责保持同步。
+    const naHiddenClass = (!showNoCredit && isNoCreditAcct(a)) ? " hidden" : "";
     // 问号图标：hover 展示 oczen 通道说明（免费反代范围/私有 Key/代理三项）。
     // 放在锁头左侧；用独立的 help 样式（正常亮度 + help 光标），不可点击但 tooltip 可用。
     // title 内换行用 &#10;（HTML 属性实体），字面 \n 会被部分浏览器吞掉导致无 tooltip。
@@ -1064,10 +1201,10 @@ function renderAccounts() {
       : `<span class="acct-name editable" title="点击修改显示名" onclick="openRename('${a.uid}','${esc(a.nickname || shortUid(a.uid)).replace(/'/g, "&#39;")}')">${esc(a.nickname || shortUid(a.uid))}</span>`;
 
     return `
-    <div class="acct-card${disabledClass}${coolingClass}">
+    <div class="acct-card${disabledClass}${coolingClass}${naHiddenClass}" data-group="${esc(a.group || "workbuddy")}" data-na="${isNoCreditAcct(a) ? 1 : 0}">
       <div class="acct-top">
         <div>
-          <span class="badge ${group}">${groupName}</span>
+          ${chBadge(a.group)}
           ${nameHtml}
         </div>
         <div class="acct-ops">
@@ -1303,7 +1440,6 @@ function renderFees(fees) {
   html += `</div>`;
 
   for (const ch of channels) {
-    const chCls = chClass(ch.channel);
     const models = ch.models || [];
     const hidden = ch.channel !== active ? ' class="hidden"' : '';
     html += `<div class="fees-panel${hidden ? ' hidden' : ''}" data-feepanel="${esc(ch.channel)}">`;
@@ -1717,13 +1853,31 @@ async function startLogin(channel, accountLabel) {
     }
     $("loginOverlay").classList.remove("hidden");
     $("btnCopyUrl").dataset.url = url;
-    // 手动回调兜底（CodeArts）：它的授权回调写死 http://127.0.0.1:<port>/oauth/callback。
-    // 只有「浏览器与网关同一台机器」时授权码才会自动回到网关；从局域网/远程打开面板时，
-    // 浏览器会跳到用户自己机器的 127.0.0.1（打不开），流程只能等到超时。
+    // 2026-10-18（H9）：后端告知这次登录是否需要轮询。
+    // 改造前这里**无条件** startLoginPoll()，而 GLM 属于「只给链接、不跑流程」的渠道
+    // （后端不置 loginBusy、不起 pollLogin）⇒ 轮询看到 login_busy=false 便提示
+    // 「登录完成，正在同步账号…」，实际什么都没发生 —— 假成功。
+    // 现在只有真发起登录流程的渠道才轮询；只给链接的渠道引导用户改用粘贴入口。
+    if (r.needs_poll === false) {
+      $("loginMsg").textContent = "已为你打开登录页。请按页面提示登录后，"
+        + "从浏览器 Cookie 中取出 refresh_token 粘贴到下方，再点「提交」。";
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    // 手动回调兜底（LobsterAI / CodeArts / TraeWork，R96③/R97/#98）。
+    // LobsterAI 的上游 portal **只认** http://127.0.0.1:<port>/auth/callback
+    // （hostname 严格等于 127.0.0.1，否则它丢弃该地址、改发 lobsterai:// deep-link，
+    // 见 docs/决议项.md R97）；TraeWork 的回调写死 127.0.0.1:<随机端口> 且监听只有
+    // 5 分钟寿命（issue #98）。所以浏览器与网关不同机（或监听超时）时，浏览器会停在
+    // 一条打不开的 127.0.0.1 页面上 —— 那条 URL 里就有凭据：把它粘回来即可
+    // （后端解析出 code/token 自行换凭据）。
+    // 想全自动：把该端口固定（config.login.lobsterai_callback_port）并在浏览器所在机器上
+    // 建一条 `ssh -L 127.0.0.1:<port>:127.0.0.1:<port> <网关>` 转发，之后无需粘贴。
     if (r.manual_callback) {
       $("lcCallbackHint").textContent =
-        "若登录完成后浏览器跳到一个打不开的 127.0.0.1 地址：把那条完整 URL（含 code=…）复制到下面提交，"
-        + "网关会立刻换取凭据。浏览器与网关是同一台机器时无需理会此项。";
+        "登录完成后若浏览器停在一条打不开的 127.0.0.1 地址上（上游只允许回调到 127.0.0.1，"
+        + "从别的机器打开面板时必然如此）：把那条完整 URL（含 ? 之后的全部参数）复制到下面提交，网关会立刻换取凭据。"
+        + "浏览器与网关同一台机器时无需理会此项；若已在浏览器所在机器建好端口转发，也会自动完成。";
       $("lcCallbackRow").classList.remove("hidden");
     } else {
       $("lcCallbackRow").classList.add("hidden");
@@ -1814,7 +1968,8 @@ function copyUrl() {
   copyText(url, "链接");
 }
 
-// 手动提交授权回调地址（局域网/远程兜底，当前只对 CodeArts 显示）。
+// 手动提交授权回调地址（局域网/远程兜底，只对 manual_callback=true 的渠道显示，
+// 当前是 CodeArts、LobsterAI 与 TraeWork）。
 // 语义：只把 code 交给网关换凭据，用户不需要交出任何 token。
 async function submitCallback() {
   const url = ($("lcCallbackUrl").value || "").trim();
@@ -2131,11 +2286,15 @@ async function saveModelFallback() {
 }
 
 // ---------- 自定义渠道（OpenAI 兼容，R66） ----------
-// RESERVED_CHANNEL_NAMES 与 provider.BuiltinKinds() 同集：与内建渠道（或上游命名空间）
-// 同名时 server/app 两层会指向不同 Runtime，故前端先给即时反馈（后端同样会拒）。
+// RESERVED_CHANNEL_NAMES 与 provider.BuiltinKinds() 同集（+ ModelNamespaces 的上游命名空间）：
+// 与内建渠道同名时 server/app 两层会指向不同 Runtime，故前端先给即时反馈（后端同样会拒）。
+// ⚠️ 新增内建渠道时这里要同步：漏一个就变成「前端不拦、保存后才报错」
+//   （ui-static-check 会对比 provider.go 的 Kind 常量）。
 const RESERVED_CHANNEL_NAMES = new Set([
   "workbuddy", "workbuddyai", "traework", "traecode", "qoder", "qodercn", "qodercom",
-  "qwenwork", "monkeycode", "raccoon", "loomy", "oczen", "kilo", "minimax", "lobsterai", "zcode", "gemini", "codearts", "glm", "cline", "cline-free",
+  "qwenwork", "monkeycode", "raccoon", "loomy", "oczen", "kilo", "minimax", "lobsterai",
+  "zcode", "gemini", "codearts", "glm", "cline", "officeace",
+  "cline-free", // ModelNamespaces：上游 ID 自带命名空间，自定义渠道不得占用
 ]);
 let editCustomChannels = [];
 
@@ -2205,7 +2364,7 @@ function renderCustomChList() {
     return `<div class="cm-provider">
       <div class="cm-provider-row">
         <div class="cm-info">
-          <span class="badge custom">${esc(c.name)}</span>
+          ${chBadge(c.name, editCustomChannels)}
           <span class="cm-url" title="${esc(c.base_url)}">${esc(c.base_url)}</span>
           <span class="cm-key hint" title="${esc(c.api_key || '')}">[${esc(keyMask)}]</span>
           <span class="cm-meta">${models.length} 个模型</span>
@@ -3389,11 +3548,6 @@ function renderUsageCacheCard(t) {
   el.title = `命中 ${fmtTokensFull(t.cr)} / 上报请求 prompt ${fmtTokensFull(cov)}（${t.cr_reqs || 0} 次上报请求）；未上报的渠道不计入分母`;
 }
 
-const CH_NAMES = {
-  workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork",
-  qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", oczen: "OpenCodeZen", kilo: "Kilo", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts",
-};
-
 async function loadUsage() {
   try {
     const st = await api(`/api/usage?days=${usageDays}`);
@@ -3433,7 +3587,7 @@ function renderModelTable(rows, days) {
   tb.innerHTML = top.map((r) => {
     const avg = days > 1 ? Math.round((r.pt + r.ct) / days) : (r.pt + r.ct);
     return `<tr>
-      <td>${esc(r.model)}</td><td><span class="badge ${chClass(r.channel)}">${esc(chLabel(r.channel))}</span></td>
+      <td>${esc(r.model)}</td><td>${chBadge(r.channel)}</td>
       <td class="num">${fmtCredits(r.requests)}</td><td class="num">${fmtTokensFull(r.pt + r.ct)}</td>
       <td class="num">${fmtTokensFull(avg)}</td>
       <td class="num">${cacheCell(r)}</td><td class="num">${perfCellFor(r.channel, r.model)}</td></tr>`;
@@ -3464,7 +3618,7 @@ function renderRecentPage(names) {
         <span class="rtime">${fmtDateTime24(r.ts)}</span>
         <span class="rkind">${kinds[r.kind] || r.kind}</span>
         <span class="ramount">${fmtCredits(r.amount)}</span>
-        <span class="racct"><span class="badge ${chClass(r.channel)}">${esc(chLabel(r.channel))}</span> ${esc((names || {})[r.uid] || shortUid(r.uid))}</span>
+        <span class="racct">${chBadge(r.channel)} ${esc((names || {})[r.uid] || shortUid(r.uid))}</span>
         <span class="rname">${esc(r.note || "")}</span>
         <span class="rbal">余额 ${fmtCredits(r.balance)}</span></div>`).join("")
     : `<div class="muted" style="padding:8px">暂无流水</div>`;
@@ -3488,6 +3642,8 @@ function renderUsageChart(st) {
   if (!usageChart) return;
   const byDay = (st.token.by_day || []);
   const dates = byDay.map((d) => d.date);
+  // 横轴就是后端下发的完整刻度序列（days=1 ⇒ 00:00~23:00，days=7 ⇒ 窗口内每天），
+  // 不在前端再算一遍：刻度口径只能有一个来源，否则「桶补到哪」又会两处打架（R98）。
   // 渠道系列：取所有出现过的渠道并集，按区间总量降序（主力渠道排在图例最前）
   const totalOf = {};
   const chans = [...new Set(byDay.flatMap((d) => Object.keys(d.by_channel || {})))];
@@ -3500,9 +3656,8 @@ function renderUsageChart(st) {
   //     于是图上恒有一条贴 X 轴的长线（用户实测：底部总有一条线）。
   //   · 画成 null ⇒ 该时刻不产生点，曲线只覆盖真正有量的时段（中间自然断开）。
   // 语义上也更准确：0 在这里表示"没观测到用量"，不是"观测到用量为 0"。
-  // connectNulls 必须为 false（默认值）：否则 null 会被跨过连成一条假线。
   const series = active.map((ch) => ({
-    name: CH_NAMES[ch] || ch, type: "line", smooth: true,
+    name: chLabel(ch), type: "line", smooth: true,
     itemStyle: { color: chColor(ch) }, lineStyle: { color: chColor(ch) },
     connectNulls: false,
     data: byDay.map((d) => { const v = d.by_channel[ch]; return v > 0 ? v : null; }),
@@ -3541,12 +3696,14 @@ function renderCreditChart(entries, names) {
   box.style.display = "";
   creditChart = makeChart(box, creditChart);
   if (!creditChart) return;
-  // 按日 × 账号聚合
-  const dates = [...new Set(spends.map((e) => fmtDay(e.ts)))].sort();
+  // 按日（今日视图按小时）× 账号聚合
+  const dates = usageAxisKeys(usageDays); // 固定整窗刻度，不是「只有消耗的时段」
+  const keyOf = (ts) => (usageDays === 1 ? fmtHour(ts) : fmtDay(ts));
   const byAcct = {}; // uid -> {date: spend}
   const totals = {}; // uid -> 总消耗
   for (const e of spends) {
-    const d = fmtDay(e.ts);
+    const d = keyOf(e.ts);
+    if (!dates.includes(d)) continue; // 窗口外条目（不应出现）不建桶，也不进 top10 统计
     (byAcct[e.uid] ||= {})[d] = (byAcct[e.uid][d] || 0) + -e.amount;
     totals[e.uid] = (totals[e.uid] || 0) + -e.amount;
   }
@@ -3603,6 +3760,30 @@ function fmtDay(ts) {
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+// fmtHour 时间戳 → "09:00"（今日视图的小时桶键，与后端 by_day 的 date 同形）
+function fmtHour(ts) {
+  const d = new Date(ts * 1000);
+  return `${String(d.getHours()).padStart(2, "0")}:00`;
+}
+
+// usageAxisKeys 固定横轴刻度（R98）：
+//   days=1 ⇒ 当天 00:00~23:00 共 24 个小时桶；days>1 ⇒ 窗口内每天（含今天）。
+// **刻度只跟区间有关，与「当前几点」无关**——后端 ledger.Query 已按同一口径补齐空桶，
+// 这里算一份是为了让积分图（自己按流水聚合，不走 by_day）跟 token 图刻度完全对齐。
+function usageAxisKeys(days) {
+  const now = new Date();
+  const out = [];
+  if (days === 1) {
+    for (let h = 0; h < 24; h++) out.push(`${String(h).padStart(2, "0")}:00`);
+    return out;
+  }
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    out.push(`${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+  }
+  return out;
+}
+
 // 主面板 tab 切换（账号管理 / 用量与流水 / 运行统计 / 模型列表和费率）
 function bindMainTabs() {
   document.querySelectorAll(".main-tabs .mtab").forEach((b) => {
@@ -3621,6 +3802,7 @@ function bindMainTabs() {
       }
       if (b.dataset.mtab === "stats") {
         loadStats(); // 切到运行统计 tab 时拉最新（后台 30s 轮询兜底）
+        fitPlatCols(); // 之前隐藏时跳过测量，切回时按当前字号重算列宽
       }
     };
   });
@@ -3724,12 +3906,6 @@ async function loadAppLog() {
 }
 
 // 汇总横条条目（标签 + 等宽数值 + 可选小字注解）
-function stSumItem(label, val, cls, sub) {
-  return `<span class="st-sum-item"><span class="st-sum-label">${label}</span>` +
-    `<span class="st-sum-val ${cls || ""}">${val}</span>` +
-    (sub ? `<span class="st-sum-sub">${sub}</span>` : "") + `</span>`;
-}
-// Token 多天行条目
 function stTkItem(label, val) {
   return `<span class="st-tk-item">${label} <span class="st-tk-val">${val}</span></span>`;
 }
@@ -3763,18 +3939,8 @@ function buildPerfLookup(models) {
 
 function renderStats(s) {
   const tu = s.token_usage || {};
-  // 汇总横条：作废/今日到期仅 >0 时出现（避免每天多条 0 值噪音）
-  $("stSum").innerHTML =
-    stSumItem("总积分", fmtCredits(s.total_credits) + "分", "pur", fmtCredits(s.total_accounts) + " 个账号") +
-    stSumItem("收入积分", fmtCredits(s.credit_in), "ok", "签到事件口径") +
-    stSumItem("今日消耗", fmtCredits(s.credit_used), "warn", "精确 " + fmtCreditS(s.credit_out_exact)) +
-    (Number(s.credit_expired) > 0
-      ? stSumItem("今日作废", fmtCredits(s.credit_expired), "risk", "积分包到期 · 非消耗")
-      : "") +
-    stSumItem("消耗 Token", fmtTokensFull(s.tokens), "warn") +
-    (Number(s.expire_today) > 0
-      ? stSumItem("今日到期", fmtCredits(s.expire_today) + "分", "risk", "今晚作废尽快消耗")
-      : "");
+  // 汇总横条已删（与合计行重复）：全池汇总数字全部由平台表合计行呈现，
+  // 仅 >0 才出现的「今日作废/今日到期」也走合计行（列常年存在，零值置灰）。
   $("stMilestone").textContent = s.milestone_count > 0 ? `里程碑 ${s.milestone_count}×100分` : "";
   renderPlatformTable(s);
   // Token 多天行（今日情况标题右侧）
@@ -3791,9 +3957,16 @@ function renderStats(s) {
   handleToasts(s.toasts || []);
 }
 
-// 平台表（今日情况主视图）：列 = #/平台/账号/当前积分/今日收入/今日消耗(净值)/今日Token/
-// 今日到期/明日到期/7日内到期，末行合计。「今日消耗」= 差值花费 − 积分包到期作废（净值才是真消耗）。
-// 合计行取全池口径，与顶部汇总横条严格同源（合计 == 横条可互相印证）。
+// 平台表（今日情况主视图）：列 = #/平台/账号/当前积分/今日收入/今日消耗(净值)/今日作废/
+// 今日消耗Token/今日到期/明日到期/7日内到期，末行合计。「今日消耗」= 差值花费 − 积分包到期作废
+// （净值才是真消耗）；「今日作废」= ledger 当日 expire 流水（往回看：已经没了多少），
+// 与「今日到期」（往前看：今晚余额里还有多少会没）是相反方向的两个口径，不能混为一列。
+//
+// 到期三列口径（2026-10-19 用户定义，后端 provider.ExpireBucketOf 同一实现）：
+// 按**精确时刻**判定，桶的边界是**自然日**，且**次日 00:00:00 失效算今日**——
+// 上游每日类额度（qwenwork valid_to、traework 签到 expire_time）就是次日零点失效，
+// 归「明日」会让人以为还有一整天。列头 title 全部收敛到「今日情况」旁那一个 ? 角标，
+// 避免同一套说明在四个地方各写一遍、改口径时漏改。
 function renderPlatformTable(s) {
   const rows = s.platforms || [];
   if (!rows.length) { $("stPlat").innerHTML = ""; return; }
@@ -3804,6 +3977,7 @@ function renderPlatformTable(s) {
     `<span class="st-plat-credits">当前积分</span>` +
     `<span class="st-plat-in">今日收入</span>` +
     `<span class="st-plat-out" title="花费差值扣除积分包到期作废后的净消耗">今日消耗</span>` +
+    `<span class="st-plat-expd" title="今日已到期的积分包额度（已从余额消失，不是消耗）">今日作废</span>` +
     `<span class="st-plat-tokens">今日消耗Token</span>` +
     `<span class="st-plat-exp">今日到期</span>` +
     `<span class="st-plat-exp">明日到期</span>` +
@@ -3812,31 +3986,75 @@ function renderPlatformTable(s) {
   rows.forEach((r, i) => {
     html += `<div class="st-plat-row">` +
       `<span class="st-plat-no">${i + 1}</span>` +
-      `<span class="st-plat-slot"><span class="badge ${chClass(r.group)}">${esc(chLabel(r.group))}</span></span>` +
+      `<span class="st-plat-slot">${chBadge(r.group)}</span>` +
       `<span class="st-plat-accts">${fmtCredits(r.accounts)}</span>` +
       stPlatNum("st-plat-credits", r.credits, "分") +
       stPlatNum("st-plat-in", r.credit_in) +
       stPlatNum("st-plat-out", r.credit_used) +
+      stPlatNum("st-plat-expd", r.credit_expired) +
       stPlatTok(r.tokens) +
       stPlatNum("st-plat-exp", r.expire_today, "分") +
       stPlatNum("st-plat-exp", r.expire_tomorrow, "分") +
       stPlatNum("st-plat-exp", r.expire_7d, "分") +
       `</div>`;
   });
-  // 合计行：与顶部汇总横条同源
+  // 合计行：与旧汇总横条同信息量——消耗列带「精确」小注（逐请求 usage 帧口径），
+  // title 悬浮说明净消耗 = 差值花费 - 作废。
+  const sumExact = Number(s.credit_out_exact) > 0 ? ` title="净消耗 ${fmtCredits(s.credit_used)}：差值扣除作废 ${fmtCredits(s.credit_expired)}；逐请求精确 ${fmtCreditS(s.credit_out_exact)}"` : "";
   html += `<div class="st-plat-row st-plat-sum-row">` +
     `<span class="st-plat-no"></span>` +
     `<span class="st-plat-slot">合计</span>` +
     `<span class="st-plat-accts">${fmtCredits(s.total_accounts)}</span>` +
     stPlatNum("st-plat-credits", s.total_credits, "分") +
     stPlatNum("st-plat-in", s.credit_in) +
-    stPlatNum("st-plat-out", s.credit_used) +
+    `<span class="st-plat-out"${sumExact}>${fmtCredits(s.credit_used)}${Number(s.credit_out_exact) > 0 ? ` <span class="st-plat-sub">(精 ${fmtCreditS(s.credit_out_exact)})</span>` : ""}</span>` +
+    stPlatNum("st-plat-expd", s.credit_expired) +
     stPlatTok(s.tokens) +
     stPlatNum("st-plat-exp", s.expire_today, "分") +
     stPlatNum("st-plat-exp", s.expire_tomorrow, "分") +
     stPlatNum("st-plat-exp", s.expiring_7d, "分") +
     `</div>`;
   $("stPlat").innerHTML = html;
+  fitPlatCols();
+}
+
+// fitPlatCols 平台表动态列宽：每行是独立 grid，固定 px 遇到大额数字会截断
+// （合计行「(精 xxx.xx)」/积分上千/万）；也不能改 auto 列——各行独立解析会跨行错位。
+// 渲染后实测每列所有行（含表头/合计）最宽 cell 的 scrollWidth，经容器 CSS 变量
+// --plat-cols 统一应用。不可见时（tab 隐藏）scrollWidth 全为 0，跳过等切回时重测。
+function fitPlatCols() {
+  const el = $("stPlat");
+  const rows = [...el.querySelectorAll(".st-plat-row")];
+  if (!rows.length || !rows[0].offsetParent) return;
+  // 测量「内容需要的宽度」：cell 是 overflow:hidden 的 flex 容器，scrollWidth 被
+  // 当前列宽钳住（列宽 96px 永远量出 96px，死循环自洽）。改成临时把所有 cell
+  // position:absolute + width:max-content：脱离 grid 流按内容自适应撑开，
+  // offsetWidth 即真实需求；一次性进入测量态、统一读、再统一还原（避免逐 cell 反复重排）。
+  const cells = [];
+  for (const r of rows) {
+    for (const c of r.children) {
+      cells.push([c, c.style.position, c.style.width]);
+      c.style.position = "absolute";
+      c.style.width = "max-content";
+    }
+  }
+  const max = [];
+  rows.forEach((r) => {
+    [...r.children].forEach((c, i) => {
+      max[i] = Math.max(max[i] || 0, c.offsetWidth);
+    });
+  });
+  for (const [c, p, w] of cells) { c.style.position = p; c.style.width = w; }
+  // 首列(#)固定 28px；平台列 minmax(实测, 1fr)——吸收表格剩余空白（徽章左对齐，
+  // 空白自然落在徽章右侧）；其余列固定为实测宽 +2px 余量。
+  // 末列不用 1fr：总宽超出时 1fr 会被压到内容之下把数字剪掉；
+  // 也不用 max-content：它不吸收空白，右侧会裸露一块「无主宽度」。
+  const cols = max.map((w, i) => {
+    if (i === 0) return "28px";
+    if (i === 1) return `minmax(${w + 2}px, 1fr)`;
+    return (w + 2) + "px";
+  });
+  el.style.setProperty("--plat-cols", cols.join(" "));
 }
 
 // 平台表数值单元格：0 值置灰「—」（避免满屏 0 淹没真正有数的列），颜色由列类自带
@@ -3877,7 +4095,7 @@ function renderRotation(rot) {
       nextHtml += `<span class="st-rot-next">${ST_ROT_MARKS[j]} ${esc(n.nickname)}` +
         `（${bal(n.credits)}${n.expiring > 0 ? "·临期" + bal(n.expiring) : ""}）</span>`;
     });
-    html += `<div class="st-rot-row"><span class="badge ${chClass(rv.group)}">${esc(chLabel(rv.group))}</span>` +
+    html += `<div class="st-rot-row">${chBadge(rv.group)}` +
       `<span class="st-rot-cur">${cur}</span>` +
       (nextHtml ? `<span class="st-rot-nexts">${nextHtml}</span>` : "") + `</div>`;
   }
@@ -3885,27 +4103,61 @@ function renderRotation(rot) {
   $("stRotation").className = "st-rotation st-block";
 }
 
+// fmtExpireAt 把上游 ExpireAt 渲染成**完整标准时间**「YYYY-MM-DD HH:MM:SS」。
+//
+// 为什么需要：后端下发的是 RFC3339（`2026-10-20T00:00:00+08:00`），直接显示
+// 又长又被列宽截断（用户实测看不到秒）；纯日期粒度（`2026-10-19`，loomy 之外的
+// 少数渠道仍可能给）则补成「该日 23:59:59」——它的语义是「该日全天可用」，
+// 补 00:00:00 会误导成「当天零点就没了」。
+// 时区固定按 UTC+8 展示（与后端 expireLoc 一致），不依赖浏览器本地时区。
+function fmtExpireAt(s) {
+  if (!s) return "—";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (m) return `${s} 23:59:59`; // 纯日期：该日全天可用
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return s; // 解析不了就原样显示，不吞信息
+  const d = new Date(t + 8 * 3600 * 1000); // 转成 UTC+8 墙钟后按 UTC 读数
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ` +
+    `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+}
+
 // 最近临期：到期日升序；risk=按今日速度花不完 → 给预计作废量（额度−外推消耗）
 function renderExpiry(ex) {
   if (!ex.length) { $("stExpiry").innerHTML = ""; $("stExpiry").className = "st-expiry"; return; }
-  let html = `<div class="st-block-title">最近临期<span class="st-hint">按到期日升序 · ${ex.length} 个账号</span></div>` +
+  let html = `<div class="st-block-title">最近临期<span class="st-hint">按剩余时长升序 · ${ex.length} 个账号</span></div>` +
     `<div class="st-scroll st-ex-scroll">` +
     `<div class="st-ex-row st-ex-head">` +
     `<span class="st-ex-tag">#</span>` +
     `<span class="st-ex-plat-slot">平台</span>` +
     `<span class="st-ex-name">账号</span>` +
-    `<span class="st-ex-date">到期日</span>` +
+    `<span class="st-ex-date">到期时刻</span>` +
     `<span class="st-ex-days">剩余</span>` +
     `<span class="st-ex-amt">额度 · 今日已耗</span>` +
     `</div>`;
   ex.forEach((r, i) => {
-    const dayTxt = r.days_left <= 0 ? "今日到期" : (r.days_left === 1 ? "明日到期" : `${r.days_left} 天后到期`);
-    const burn = r.risk ? ` · 预计作废 ${fmtCredits(r.amount - r.burn_forecast)}分` : "";
-    html += `<div class="st-ex-row${r.risk ? " st-risk" : ""}">` +
+    // 剩余时长优先用后端下发的精确小时数（hours_left），退回自然日文案兜底。
+    // 精确到 0.1h 才能表达「今晚 5.7 小时后就没」，这是本轮改动的核心诉求。
+    const h = Number(r.hours_left);
+    const dayTxt = Number.isFinite(h) && h > 0
+      ? (h < 1 ? `${Math.round(h * 60)} 分钟后` : `${h.toFixed(1)} 小时后`)
+      : (r.days_left <= 0 ? "今日到期" : (r.days_left === 1 ? "明日到期" : `${r.days_left} 天后到期`));
+    // 预计作废：burn_forecast<0 表示观测不足、无法外推，此时按「全部额度都会作废」
+    // 展示（与后端 Risk 判定同口径），不能显示「作废 -1 分」这种反数。
+    const burn = r.risk
+      ? ` · 预计作废 ${fmtCredits(r.burn_forecast < 0 ? r.amount : r.amount - r.burn_forecast)}分`
+      : "";
+    // 配色按**紧迫度**（后端 urgency），不按 risk：
+    //   今天到期 → 红（st-risk）；明天到期 → 黄（st-warn）；更远 → 不上色。
+    // 此前用 risk 上色，7 天内的行全飘红（135 小时后到期的也红），一片警示等于没有警示。
+    // 「预计作废」文字仍只跟 risk 走：那是数据结论，与颜色分档独立。
+    const urg = r.urgency === "today" ? " st-risk"
+      : (r.urgency === "tomorrow" ? " st-warn" : "");
+    html += `<div class="st-ex-row${urg}">` +
       `<span class="st-ex-tag">${i + 1}</span>` +
-      `<span class="st-ex-plat-slot"><span class="badge ${chClass(r.group)}">${esc(chLabel(r.group))}</span></span>` +
+      `<span class="st-ex-plat-slot">${chBadge(r.group)}</span>` +
       `<span class="st-ex-name" title="${esc(r.uid)}">${esc(r.nickname || r.uid)}</span>` +
-      `<span class="st-ex-date">${esc(r.expire_at)}</span>` +
+      `<span class="st-ex-date">${esc(fmtExpireAt(r.expire_at))}</span>` +
       `<span class="st-ex-days">${esc(dayTxt)}</span>` +
       `<span class="st-ex-amt">${fmtCredits(r.amount)}分 · 已耗 ${fmtCredits(r.today_out)}${burn}</span>` +
       `</div>`;
@@ -4050,7 +4302,7 @@ function renderAbnormal(rows) {
     html += `<div class="st-ab-row ${meta.cls}">` +
       `<span class="st-ab-idx">${i + 1}</span>` +
       `<span class="st-ab-tag-slot"><span class="st-ab-tag" title="${esc(meta.tip)}">${meta.tag}</span></span>` +
-      `<span class="st-ab-plat-slot"><span class="badge ${chClass(r.group)}">${esc(chLabel(r.group))}</span></span>` +
+      `<span class="st-ab-plat-slot">${chBadge(r.group)}</span>` +
       `<span class="st-ab-name" title="${esc(r.uid)}">${esc(r.nickname || r.uid)}</span>` +
       `<span class="st-ab-reason" title="${esc(reason)}">${esc(reason)}</span>` +
       `<span class="st-ab-until">${r.until ? esc(r.until) : "—"}</span>` +

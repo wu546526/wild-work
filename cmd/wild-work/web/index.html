@@ -55,19 +55,23 @@
         </div>
         <!-- 中间弹性空白由 flex:1 撑开 -->
         <div class="pa-spacer"></div>
-        <!-- 右组：渠道添加六列 grid，整体靠右；固定两行（6+5，第二行第 6 列留空）。
+        <!-- 右组：渠道添加六列 grid，整体靠右；行数由渠道数决定（6 列 × 3 行 = 18 格，
+             当前 18 个渠道 + 自定义模型正好铺满）。
              列数与列配对由 DOM 顺序决定（行主序自然流），勿再写内联 grid-column/grid-row：
              那会让窄屏无法重排，也会破坏列配对（scripts/ui-static-check.mjs 有顺序断言）。
              行1 = WorkBuddyCN | QoderCN | TraeWork | MonkeyCode | Loomy | Cline
-             行2 = WorkBuddyAI | QoderCOM | 千问办公 | 小浣熊 | 智谱清言 | （空）
+             行2 = WorkBuddyAI | QoderCOM | 千问办公 | 小浣熊 | 智谱清言 | OfficeAce
+             行3 = MiniMax | LobsterAI | ZCode | Gemini | CodeArts | 自定义模型
              即同列上下配对：WorkBuddyCN/WorkBuddyAI、QoderCN/QoderCOM、TraeWork/千问办公、
              MonkeyCode/小浣熊、Loomy/智谱清言；Cline 占第一行末位。
-             新增渠道一律追加到 Cline 之后（第二行第 6 列起），配对不乱。 -->
+             新增渠道一律追加到自定义模型之前（尾部），配对不乱。
+             ⚠️ 每个按钮都必须带 `alt <渠道短类名>` 修饰类：裸 `btn primary`
+               会落到 --primary（现与 --ch-wb 同值，改色板时就静默错色）。 -->
         <!-- 旧 Qoder 渠道已下线（代码保留，仅删界面入口） -->
         <div class="pa-group pa-right">
-          <button class="btn primary" id="btnAddWB">＋ WorkBuddyCN</button>
+          <button class="btn primary alt wb" id="btnAddWB">＋ WorkBuddyCN</button>
           <button class="btn primary alt qodercn" id="btnAddQoderCN">＋ QoderCN</button>
-          <button class="btn primary alt" id="btnAddTrae">＋ TraeWork</button>
+          <button class="btn primary alt trae" id="btnAddTrae">＋ TraeWork</button>
           <button class="btn primary alt monkeycode" id="btnAddMonkeyCode">＋ MonkeyCode</button>
           <button class="btn primary alt loomy" id="btnAddLoomy">＋ Loomy</button>
           <button class="btn primary alt cline" id="btnAddCline" title="免费池渠道：粘贴官方 API Key，须为多个独立账号各自的 Key">＋ Cline</button>
@@ -88,6 +92,8 @@
     </div>
     <div id="creditSummary" class="credit-summary hidden" title="各渠道积分汇总（与账号卡片同源）"></div>
     <div id="acctList" class="acct-grid"></div>
+    <!-- 全部卡片都被「收起不适用」过滤掉时的提示（否则一片空白会被当成账号丢了） -->
+    <div id="acctHiddenTip" class="empty hidden"></div>
     <div id="acctEmpty" class="empty hidden">还没有账号，点击上方按钮添加</div>
     </div>
 
@@ -134,8 +140,7 @@
     <!-- ===== Tab: 运行统计（数据来自 /api/stats + /api/stats/logs + /api/logs） ===== -->
     <div class="mtab-body hidden" id="mtabStats">
     <div class="st-panel">
-      <div class="st-sec-head"><span>今日情况</span><div class="st-token" id="stToken"></div><span class="st-sec-info" id="stMilestone"></span><span class="st-sec-info" id="stUpdated"></span></div>
-      <div class="st-sum" id="stSum"></div>
+      <div class="st-sec-head"><span>今日情况<span class="help-mark" onclick="event.preventDefault()">?<span class="help-pop"><b>到期三列按自然日、精确时刻判定</b><br>· <b>今日到期</b>：失效时刻落在今天的额度。今天 24:00（次日 00:00:00）失效的也算今天——上游每日类额度的真实形态。<br>· <b>明日到期</b>：落在明天的。<br>· <b>7 日内到期</b>：未来 7 个自然日内（含今日+明日）到期的合计。<br><br><b>今日消耗</b>：今日已用掉的积分（往回看）。<br><b>今日作废</b>：今天已经过期作废的（往回看，已成事实）。<br><br>三者关系：余额差值的减少 = 今日消耗 + 今日作废。<br>「到期」列是<b>前瞻</b>预测，与「已作废」方向相反，不可相减。</span></span></span><div class="st-token" id="stToken"></div><span class="st-sec-info" id="stMilestone"></span><span class="st-sec-info" id="stUpdated"></span></div>
       <div class="st-plat" id="stPlat"></div>
     </div>
     <div class="st-rotation" id="stRotation"></div>
@@ -205,9 +210,9 @@
         <button class="btn small" id="btnCopyUrl">复制链接</button>
         <button class="btn small danger" id="btnCancelLogin">取消</button>
       </div>
-      <!-- 手动回调兜底：授权回调写死回环地址的渠道（CodeArts）在「浏览器与网关不同机」
-           （局域网/远程打开面板）时，跳转会落到用户自己机器的 127.0.0.1 而打不开，
-           授权码到不了网关。由 startLogin 按后端 manual_callback 显隐本行。
+      <!-- 手动回调兜底：授权回调写死回环地址的渠道（CodeArts / LobsterAI）在「浏览器与
+           网关不同机」（局域网/远程打开面板）时，跳转会落到用户自己机器的 127.0.0.1
+           而打不开，授权码到不了网关。由 startLogin 按后端 manual_callback 显隐本行。
            样式走项目既有令牌（.hint / .input / .btn），不用内联字号与内联宽高。 -->
       <div class="hidden" id="lcCallbackRow">
         <div class="hint" id="lcCallbackHint"></div>
@@ -431,7 +436,7 @@
         </div>
         <div class="hint" style="margin-left:98px;margin-top:-2px;margin-bottom:8px">保活 22:00 自动 · 下次 <span id="nextCheckin">-</span></div>
         <div class="row row-switch">
-          <label class="lbl wide" title="到期日在此范围内的积分视为临期，调度器优先消耗，减少到期作废">临期阈值<span class="help-mark" onclick="event.preventDefault()">?<span class="help-pop">到期日在此范围内的积分视为临期，调度器优先消耗，减少到期作废。</span></span></label>
+          <label class="lbl wide">临期阈值<span class="help-mark" onclick="event.preventDefault()">?<span class="help-pop">N 个<b>自然日</b>内到期的积分视为临期，调度器优先消耗，减少到期作废。<br><br>按到期<b>时刻</b>精确判定：今天 24:00（次日 00:00）失效的额度算「今天」，不推到明天。</span></span></label>
           <select id="selExpiring" class="select" style="width:110px">
             <option value="1">1 天</option>
             <option value="2">2 天</option>

@@ -43,6 +43,24 @@ const FAKE_STATE = {
       last_checkin_at: "2026-10-02 09:00",
       last_checkin_ok: true,
     },
+    // 「不适用」账号（场景 1.7）：无积分概念的渠道（oczen/kilo/cline/自定义）。
+    // 两张卡只靠后端下发的 credits_na 区分 —— 这是「默认收起」的唯一判据，
+    // 前端不再另维护渠道名单（否则新增自定义渠道时会被漏收起）。
+    {
+      uid: "oczen-anon",
+      group: "oczen",
+      nickname: "匿名",
+      credits: 0,
+      expiring_credits: 0,
+      unusable_credits: 0,
+      credits_na: true,
+      cooling: false,
+      until: "",
+      reason: "",
+      disabled: false,
+      last_checkin_at: "",
+      last_checkin_ok: false,
+    },
     // OfficeAce 假数据（场景 1.5）：两张卡片只差「凭据是否缺 refresh_token」这一个字段，
     // 用来验证徽标**由该字段驱动**（而不是恒亮），否则徽标本身就是噪声。
     {
@@ -114,6 +132,13 @@ function mkNode(id) {
       add: (c) => cls.add(c),
       remove: (c) => cls.delete(c),
       contains: (c) => cls.has(c),
+      // toggle 供 applyAcctFilter / 「不适用」收起提示使用；缺了它会在 stub 里
+      // 抛 TypeError，让整份检查在第一个 toggle 处就中断（不是断言失败，是崩）。
+      toggle: (c, force) => {
+        const on = force === undefined ? !cls.has(c) : Boolean(force);
+        if (on) cls.add(c); else cls.delete(c);
+        return on;
+      },
       _set: cls,
     },
     // 运行日志容器（renderAppLog 吸底判定需要；stub 下 pinned 恒 true，只验证 HTML 生成）
@@ -169,6 +194,8 @@ const patched =
   // ⚠️ cache 必须按 uid 建键：真实代码是 detailCache[detailState.uid]，
   //    直接塞「响应对象」会让 detailCache[uid] 为 undefined（静默走空明细分支）。
   + ", renderCreditDetail, showCreditDetail, __setCreditDetailState: (st, resp) => { detailState = st; detailCache = { [st.uid]: resp }; }"
+  // 「不适用」默认收起（R103）：showNoCredit / acctFilter 都是 `let`，toggle 也要直接调
+  + ", applyAcctFilter, toggleNoCredit, __setShowNoCredit: (v) => { showNoCredit = v; }, __setAcctFilter: (v) => { acctFilter = v; }"
   + " };";
 
 new Function("document", "window", "localStorage", "fetch", "location", "navigator", patched)(
@@ -260,6 +287,82 @@ check("非 officeace 账号不带「缺续期凭据」（渠道限定，避免�
     `实际 ${(cards.match(/需重新登录/g) || []).length} 个`);
 }
 
+// ---- 场景 1.7：「不适用」账号默认收起 + 一键展开（R103，2026-10-19 用户要求）----
+// 需求原话：「把不适用的默认隐藏掉，但是有时候又得看一下」。
+// 难点不在隐藏，而在「默认值 + 可逆 + 状态不丢」三件事同时成立：
+//   ① 首帧就必须是收起态（不能先闪一排「不适用」再消失）；
+//   ② 展开入口不能藏在设置里（否则「有时候得看一下」变成要翻两层）；
+//   ③ 收起后不能把用户卡住（若正筛选着某不适用渠道，得自动清筛选，否则网格空白且
+//      连「全部」chip 都随汇总条消失）。
+{
+  const naCardOf = () => cards.split('<div class="acct-card').find((seg) => seg.includes("匿名")) || "";
+  const healthyCardOf = () => cards.split('<div class="acct-card').find((seg) => seg.includes("健康号")) || "";
+  // 注意：按 '<div class="acct-card' 切分后，段内已不含 `class="acct-card`，
+  // 故断言从 `hidden" data-group=` 这一段开始匹配（直接拿 class= 开头会永远不命中）。
+  check("默认收起：「不适用」账号卡片带 hidden 且 data-na=1",
+    /^ hidden" data-group="oczen" data-na="1"/.test(naCardOf()),
+    naCardOf().slice(0, 120));
+  check("默认收起：有余额的卡片不带 hidden（防「一刀切全收起」）",
+    !/^[^"]*hidden/.test(healthyCardOf()), healthyCardOf().slice(0, 120));
+  check("data-na 由后端 credits_na 驱动（非前端渠道名单）",
+    /data-na="\$\{isNoCreditAcct\(a\) \? 1 : 0\}"/.test(raw));
+
+  // 汇总条：收起态下不渲染 oczen 的「不适用」chip，只留一枚可点的开关。
+  T.__setShowNoCredit(false);
+  T.renderSummary();
+  const sumOff = document.getElementById("creditSummary").innerHTML;
+  check("收起时汇总条不出现 oczen 的渠道 chip", !/data-wg="oczen"/.test(sumOff), sumOff.slice(0, 200));
+  check("收起时汇总条保留「不适用」开关 chip（入口在原地）",
+    /data-na-toggle="1"/.test(sumOff) && sumOff.includes("不适用"));
+  check("开关 chip 标出被收起的账号数（1号）", /<span class="cs-num">1号<\/span>/.test(sumOff));
+  check("收起态开关不亮 on 高亮", !/cs-chip clickable cs-na on"/.test(sumOff));
+
+  // 展开态：chip 回来、开关变 on、账号卡片不再 hidden。
+  T.__setShowNoCredit(true);
+  T.renderSummary();
+  const sumOn = document.getElementById("creditSummary").innerHTML;
+  check("展开时 oczen 渠道 chip 回来", /data-wg="oczen"/.test(sumOn), sumOn.slice(0, 200));
+  check("展开态开关带 on 高亮", /cs-chip clickable cs-na on"/.test(sumOn));
+  check("展开时开关文案变「收起」", sumOn.includes("收起"));
+
+  // toggleNoCredit 的副作用：持久化 + 重渲染（不能只改内存变量）。
+  T.__setShowNoCredit(false);
+  T.toggleNoCredit();
+  check("toggleNoCredit 一次即展开（内存状态翻转）", /data-wg="oczen"/.test(document.getElementById("creditSummary").innerHTML));
+  check("toggleNoCredit 会重渲染账号卡片（不是只改汇总条）",
+    !/^ hidden" data-group="oczen"/.test(
+      document.getElementById("acctList").innerHTML
+        .split('<div class="acct-card').find((seg) => seg.includes("匿名")) || "hidden"));
+  T.toggleNoCredit();
+  check("再点一次收起（可逆）", !/data-wg="oczen"/.test(document.getElementById("creditSummary").innerHTML));
+
+  // 卡住场景：筛选着一个「不适用」渠道时收起，必须自动清筛选（否则网格空白）。
+  T.__setShowNoCredit(true);
+  T.__setAcctFilter("oczen");
+  T.toggleNoCredit(); // → 收起，应顺手把 acctFilter 清掉
+  T.renderSummary();
+  const sumAfter = document.getElementById("creditSummary").innerHTML;
+  check("收起时自动清掉指向「不适用」渠道的筛选（不留白网格）",
+    !/cs-all/.test(sumAfter), "「全部」chip 仍在 = 筛选未清");
+
+  // 静态接线：开关必须绑在汇总条事件委派里，且默认值是 false（默认收起）。
+  check("汇总条点击委派里有 data-na-toggle 分支",
+    /if \(target\.closest\("\[data-na-toggle\]"\)\) \{ toggleNoCredit\(\); return; \}/.test(raw));
+  check("默认收起：showNoCredit 初始为 false（仅 localStorage=1 才展开）",
+    /let showNoCredit = false;/.test(raw) && raw.includes('localStorage.getItem(SHOW_NA_KEY) === "1"'));
+  check("展开选择持久化到 localStorage", raw.includes("localStorage.setItem(SHOW_NA_KEY"));
+  check("全部被收起时给出可执行提示（不留空白页）",
+    /id="acctHiddenTip"/.test(
+      readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8"))
+    && raw.includes('$("acctHiddenTip")'));
+
+  // 复原，避免影响后续场景的汇总条断言。
+  T.__setShowNoCredit(false);
+  T.__setAcctFilter(null);
+  T.renderAccounts();
+  T.renderSummary();
+}
+
 // ---- 场景 2：渠道汇总条 ----
 T.renderSummary();
 const sum = document.getElementById("creditSummary").innerHTML;
@@ -333,13 +436,36 @@ const FAKE_STATS = {
   credit_in: 200, credit_out: 150, credit_out_exact: 150.5, credit_expired: 100, credit_used: 50,
   tokens: 12345, reqs: 10,
   token_usage: { today: 9000, days7: 50000, days30: 120000, all: 200000, req_today: 8, req_all: 90, days: 12 },
-  expiring_7d: 300, expiring_7d_accts: 1, expire_today: 100, expire_tomorrow: 200,
+  // expire_today(77) 故意与 credit_expired(100) 取不同值：断言才能分辨「今日作废」
+  // 是否被误接成「今日到期」（两者语义相反，混列会把作废说成还没发生）。
+  // 三个到期列 77/200/300 互不相同：任一列接错（如 7 日内接成今日+明日）
+  // 都会让断言变红——同值时测不出来（R102 的假绿教训）。
+  expiring_7d: 300, expiring_7d_accts: 1, expire_today: 77, expire_tomorrow: 200,
   platforms: [{
     group: "traework", accounts: 2, credits: 4736, credit_in: 200, credit_out: 150,
-    credit_expired: 100, credit_used: 50, tokens: 12345, expire_7d: 300, expire_today: 100, expire_tomorrow: 0,
+    credit_expired: 100, credit_used: 50, tokens: 12345, expire_7d: 300, expire_today: 77, expire_tomorrow: 200,
+  }, {
+    // 全零渠道：守「零值列置灰」断言。R103 把上面那行的 expire_tomorrow 从 0 改成 200
+    // 后，原本靠它提供的零值没了，故显式补一行零值渠道（也顺便覆盖「小渠道整行剔除」之外
+    // 的渲染路径）。
+    group: "lobsterai", accounts: 0, credits: 0, credit_in: 0, credit_out: 0,
+    credit_expired: 0, credit_used: 0, tokens: 0, expire_7d: 0, expire_today: 0, expire_tomorrow: 0,
   }],
   models: [{ model: "traework/DeepSeek-V4", reqs: 3, tokens: 5000, credit: 12.5, avg_ttfb_ms: 800, avg_tok_per_sec: 45.2, perf_samples: 3 }],
-  expiry: [{ uid: "4298452267967801", nickname: "健康号", group: "traework", expire_at: "2026-10-08", days_left: 2, amount: 100, today_out: 30, burn_forecast: 45, risk: true }],
+  // hours_left 与 days_left 故意不同步（5.7h ⇒ days_left=0）：断言「剩余」列优先用
+  // 精确小时数。若接成 days_left，会渲染成「今日到期」而看不出还剩 5.7 小时。
+  // 两行：① 能外推（forecast=45，预计作废 55）；② **无法外推**（forecast=-1，
+  // 今日没消耗）——后者必须按「全部额度作废」显示，不能出「预计作废 -1分」反数。
+  // 三行覆盖三档配色（urgency）：
+  //   ① today → 红；② tomorrow → 黄；③ later → 不上色。
+  // 注意 ③ 的 risk 故意给 true：颜色必须跟 urgency 走，不跟 risk 走——
+  // 此前用 risk 上色导致 7 天内的行全红（135h 后到期的也红，用户实测反馈）。
+  expiry: [
+    { uid: "4298452267967801", nickname: "健康号", group: "traework", expire_at: "2026-10-20T00:00:00+08:00", hours_left: 5.7, days_left: 0, amount: 100, today_out: 30, burn_forecast: 45, risk: true, urgency: "today" },
+    { uid: "4298452267967802", nickname: "闲置号", group: "qwenwork", expire_at: "2026-10-20T08:45:21+08:00", hours_left: 4.7, days_left: 0, amount: 100, today_out: 0, burn_forecast: -1, risk: true, urgency: "today" },
+    { uid: "4298452267967803", nickname: "明日号", group: "traework", expire_at: "2026-10-21T09:32:32+08:00", hours_left: 19.5, days_left: 1, amount: 115, today_out: 10, burn_forecast: 400, risk: false, urgency: "tomorrow" },
+    { uid: "4298452267967804", nickname: "远期号", group: "workbuddyai", expire_at: "2026-10-25T12:06:19+08:00", hours_left: 135.7, days_left: 5, amount: 249, today_out: 0, burn_forecast: -1, risk: true, urgency: "later" },
+  ],
   rotation: [{
     group: "traework",
     current: { uid: "1606848467182378", nickname: "中招号", group: "traework", credits: 2050, expiring: 0, sticky: "12/50" },
@@ -354,11 +480,11 @@ const FAKE_STATS = {
 };
 
 T.renderStats(FAKE_STATS);
-const stSum = document.getElementById("stSum").innerHTML;
-check("统计汇总条渲染总积分（4,736）", stSum.includes("4,736"));
-check("汇总条含账号数注解", stSum.includes("2 个账号"));
-check("今日作废仅 >0 时出现", stSum.includes("今日作废"));
-check("今日到期仅 >0 时出现", stSum.includes("今日到期"));
+const htmlEarly = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+check("汇总横条已删（容器与渲染函数都不存在，信息由合计行承接）",
+  !raw.includes("function stSumItem") && !raw.includes('$("stSum")') && !/id="stSum"/.test(htmlEarly));
+check("合计行消耗列带精确小注（承接旧汇总条唯一独有信息）",
+  /st-plat-sub">\(精 /.test(raw) && raw.includes("credit_out_exact"));
 check("里程碑计数正确", document.getElementById("stMilestone").textContent === "里程碑 1×100分");
 const stToken = document.getElementById("stToken").innerHTML;
 check("Token 多天行含今日/7日/已记录", stToken.includes("Token 今日") && stToken.includes("7日") && stToken.includes("已记录") && stToken.includes("12 天"));
@@ -367,14 +493,63 @@ const stPlat = document.getElementById("stPlat").innerHTML;
 check("平台表渲染渠道徽章（traework）", /badge trae"/.test(stPlat));
 check("平台表含合计行（全池口径 4,736）", stPlat.includes("合计") && stPlat.includes("4,736"));
 check("平台表零值列置灰（st-plat-zero）", stPlat.includes("st-plat-zero"));
+// 「今日作废」独立成列（R101 配套）：此前只藏在合计行 title 里看不见。
+// 与「今日到期」是相反方向的口径（往回看已没了 / 往前看今晚会没），不能合列。
+check("平台表有今日作废列（表头 + 逐渠道取值）",
+  /st-plat-expd[^>]*>今日作废/.test(stPlat) &&
+  /st-plat-expd">100</.test(stPlat) /* 逐渠道 credit_expired=100，而 expire_today=77 */);
+check("合计行今日作废取 credit_expired（非 expire_today；两者不同源）",
+  /st-plat-sum-row[\s\S]*?st-plat-expd">100</.test(stPlat) &&
+  !/st-plat-expd">77</.test(stPlat));
+// 到期三列（R103）：按精确时刻 + 自然日分桶。三列取值 77/200/300 互不相同，
+// 任一列接错（7 日内接成 今日+明日、或三列串位）都会变红。
+check("平台表三列到期取值各自独立（77/200/300，未串位）",
+  /st-plat-exp">77分</.test(stPlat) &&
+  /st-plat-exp">200分</.test(stPlat) &&
+  /st-plat-exp">300分</.test(stPlat));
+// 「7 日内」是含今日+明日的合计口径，后端已算好总量（300），前端不得自己再相加。
+// 若误写成 today+tomorrow+7d 会得到 577。
+check("7 日内到期直接取后端合计（300，不是今日+明日+7日 的 577）",
+  !stPlat.includes(">577分<") && stPlat.includes(">300分<"));
 
 const stRotation = document.getElementById("stRotation").innerHTML;
 check("接棒顺序渲染使用中账号", stRotation.includes("使用中 <b>中招号</b>"));
 check("接棒顺序含 ① 候补", stRotation.includes("① 健康号"));
 
 const stExpiry = document.getElementById("stExpiry").innerHTML;
-check("临期风险行高亮（st-risk）", stExpiry.includes("st-ex-row st-risk"));
-check("临期剩余天数文案", stExpiry.includes("2 天后到期"));
+// 配色按紧迫度分档（2026-10-19 用户定义）：今天红、明天黄、更远不上色。
+// 关键：远期号 risk=true 但 urgency=later，必须**不上色**——若前端拿 risk 上色会变红。
+check("临期配色：今天到期标红（st-risk）", /st-ex-row st-risk[^>]*>[\s\S]*?健康号/.test(stExpiry));
+check("临期配色：明天到期标黄（st-warn）", /st-ex-row st-warn[^>]*>[\s\S]*?明日号/.test(stExpiry));
+// 远期号 risk=true（按今日速度花不完）但 urgency=later：必须不上色。
+// 这条专门锁「颜色跟 urgency 走、不跟 risk 走」——若退回按 risk 上色，
+// 远期号会变红，这条立刻红。
+check("临期配色：5.7 天后到期不上色（即使 risk=true）",
+  (() => {
+    // 按行切分后逐行找，不能用 [\s\S]*? 跨行匹配（会串到下一行）
+    const rows = stExpiry.split('<div class="st-ex-row').slice(1);
+    const far = rows.find((r) => r.includes("远期号"));
+    if (!far) return false;
+    const cls = (far.match(/^([^"]*)"/) || [])[1] || "";
+    return cls.trim() === "";
+  })());
+// R103：剩余列优先用精确小时（hours_left=5.7）而非自然日差（days_left=0）。
+// 若接成 days_left 会渲染「今日到期」，就看不出「只剩 5.7 小时」。
+check("临期剩余时长用精确小时（5.7 小时后，非 days_left 文案）",
+  stExpiry.includes("5.7 小时后") && !stExpiry.includes("今日到期"));
+// 到期时刻必须渲染成完整标准时间「YYYY-MM-DD HH:MM:SS」：
+// 后端下发 RFC3339（2026-10-20T00:00:00+08:00），直接显示又长又被列宽截断；
+// 秒级信息是判断「今晚几点没」的关键，不能丢。
+check("到期时刻渲染为完整标准时间（含时分秒，无 T、无时区后缀）",
+  stExpiry.includes("2026-10-20 00:00:00") &&
+  !stExpiry.includes("2026-10-20T00:00:00"));
+// forecast<0（今日没消耗、无法外推）时按「全部额度作废」显示，
+// 不能出现「预计作废 -1分」这种反数。
+// forecast<0 的号（今日没消耗）必须显示「预计作废 100分」（全部额度），
+// 而不是「预计作废 -1分」这种反数。
+check("预计作废不为负（forecast<0 按全部额度）",
+  stExpiry.includes("预计作废 100分") &&
+  !/预计作废\s*-\d/.test(stExpiry));
 check("预计作废量 = 额度−外推消耗（55分）", stExpiry.includes("预计作废 55分"));
 
 const stModels = document.getElementById("stModels").innerHTML;
@@ -429,7 +604,7 @@ check("里程碑 toast 同 id 去重（只写一次已读标记）", toastWrites
 const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
 check('第三个 tab 按钮存在（data-mtab="stats"）', /data-mtab="stats"/.test(html));
 check("#mtabStats body 存在且默认隐藏", /class="mtab-body hidden" id="mtabStats"/.test(html));
-check("运行统计区块骨架存在（stSum/stPlat/stApplog）", /id="stSum"/.test(html) && /id="stPlat"/.test(html) && /id="stApplog"/.test(html));
+check("运行统计区块骨架存在（stPlat/stApplog）", /id="stPlat"/.test(html) && /id="stApplog"/.test(html));
 check("更新角标存在（id=stUpdated，拉取失败可感知）", /id="stUpdated"/.test(html));
 // ---- 第四个 tab：模型列表和费率（原独立 section 移入主 tab 组）----
 check('第四个 tab 按钮存在（data-mtab="fees"）', /data-mtab="fees"/.test(html));
@@ -437,7 +612,34 @@ check("#mtabFees body 存在且默认隐藏", /class="mtab-body hidden" id="mtab
 check("模型费率区块骨架存在（feesBox/btnRefreshFees）", /id="feesBox"/.test(html) && /id="btnRefreshFees"/.test(html));
 check("模型费率区块在 section 内（不再是独立 section）", /<div class="mtab-body hidden" id="mtabFees">[\s\S]*?<\/section>/.test(html) && !/<!-- 模型列表和费率 -->\s*<section class="panel">/.test(html));
 const css = readFileSync(new URL("../cmd/wild-work/web/style.css", import.meta.url), "utf8");
-check("style.css 含运行统计样式段（#mtabStats .st-sum 等）", /#mtabStats \.st-sum/.test(css) && /#mtabStats \.st-plat-row/.test(css));
+check("style.css 含运行统计样式段（#mtabStats .st-plat-row 等）", /#mtabStats \.st-token/.test(css) && /#mtabStats \.st-plat-row/.test(css));
+// ---- Token 多天行单行：不许回退成 wrap（wrap 会在内容长度临界时抖动换行）----
+check("Token 多天行 st-token 单行不折行（nowrap，极窄整条截尾）",
+  /#mtabStats \.st-token \{[^}]*flex-wrap: nowrap/.test(css) &&
+  /#mtabStats \.st-token \{[^}]*overflow: hidden/.test(css) &&
+  !/#mtabStats \.st-token \{[^}]*flex-wrap: wrap/.test(css));
+// 合计行配色：资产紫/琥珀，锁住防漂移
+// 平台表动态列宽：JS 实测经 --plat-cols 应用（固定 px 遇大额数字会截断）
+check("表格剩余宽度由平台列吸收（minmax(实测,1fr)），末列既不吸收也不压缩",
+  /if \(i === 1\) return `minmax\(\$\{w \+ 2\}px, 1fr\)`/.test(raw) &&
+  !/max\.length - 1 \? "max-content"/.test(raw));
+check("平台表列宽动态化（--plat-cols 变量 + fitPlatCols 实测），静态兑底含 96px 精确小注位与 72px 作废位",
+  /#mtabStats \.st-plat-row \{\n  display: grid;[\s\S]*?grid-template-columns: var\(--plat-cols, 28px minmax\(150px, 1fr\) 52px 100px 80px 96px 72px 112px 84px 84px 84px\)/.test(css) &&
+  raw.includes("function fitPlatCols") && raw.includes('style.setProperty("--plat-cols"') &&
+  raw.includes("offsetParent") /* 隐藏时跳过 */ &&
+  /b\.dataset\.mtab === "stats"[\s\S]{0,200}fitPlatCols\(\)/.test(raw) /* 切回时重测 */ &&
+  /\$\("stPlat"\)\.innerHTML = html;\s*fitPlatCols\(\);/.test(raw) /* 渲染后实测，别只留 tab 切换那处 */);
+check("合计行当前积分=资产紫、Token=琥珀（与汇总条同色系）",
+  /#mtabStats \.st-plat-row\.st-plat-sum-row \.st-plat-credits \{ color: #7c3aed/.test(css) &&
+  /#mtabStats \.st-plat-row\.st-plat-sum-row \.st-plat-tokens \{ color: var\(--warn\)/.test(css));
+// 今日作废用 danger 色，与「今日消耗」的 warn 色分开（语义相反：真花掉 / 没花就没了）
+check("今日作废列配色为 danger（与今日消耗的 warn 区分）",
+  /#mtabStats \.st-plat-expd \{ color: var\(--danger\)/.test(css) &&
+  !/#mtabStats \.st-plat-out[^\n]*\.st-plat-expd/.test(css));
+check("Token 多天行 st-token 单行不折行（nowrap，极窄整条截尾）",
+  /#mtabStats \.st-token \{[^}]*flex-wrap: nowrap/.test(css) &&
+  /#mtabStats \.st-token \{[^}]*overflow: hidden/.test(css) &&
+  !/#mtabStats \.st-token \{[^}]*flex-wrap: wrap/.test(css));
 check("更新角标失败警示样式存在（#stUpdated.st-stale）", /#stUpdated\.st-stale/.test(css));
 // ---- 用量 tab 五卡同行（5 列 grid，不换行）----
 check("用量卡片 5 列同行（.usage-cards repeat(5)）", /\.usage-cards \{[^}]*grid-template-columns: repeat\(5, 1fr\)/.test(css));
@@ -664,7 +866,7 @@ for (const [label, re] of uniq) {
     [".credit-tip 不再重复定义（原两块，后者静默覆盖前者）", (css.match(/^\.credit-tip \{/gm) || []).length === 1],
     ["浮窗宽度自适应视口（手机不再溢出）", /width: min\(420px, calc\(100vw - 24px\)\)/.test(css)],
     // 响应式：断点是按实测溢出阈值卡位的，调宽会破坏桌面端逐像素一致性，调窄则手机仍溢出。
-    ["渠道按钮基础为 6 列（PC 默认宽度 6+5 两行，消除第三行孤行）", css.includes("repeat(6, auto)")],
+    ["渠道按钮基础为 6 列（消除孤行，按钮数变动时按行自然流）", css.includes("repeat(6, auto)")],
     ["渠道按钮摆位全归 CSS（index.html 不再内联 grid-column，否则窄屏无法重排）", !/btnAdd\w+" style="grid-column/.test(html)],
     ["渠道按钮 DOM 顺序 = 列配对（同列上下 = 同渠道国内/国际版；自定义渠道垫底）",
       /btnAddWB\b[\s\S]*?btnAddQoderCN\b[\s\S]*?btnAddTrae\b[\s\S]*?btnAddMonkeyCode\b[\s\S]*?btnAddLoomy\b[\s\S]*?btnAddCline\b[\s\S]*?btnAddWBAI\b[\s\S]*?btnAddQoderCOM\b[\s\S]*?btnAddQwen\b[\s\S]*?btnAddRaccoon\b[\s\S]*?btnAddGLM\b/.test(html)],
@@ -1093,6 +1295,50 @@ for (const [label, re] of uniq) {
   }
 }
 
+// ---- 场景 4.5：横轴固定整窗刻度（R98）----
+// 背景（用户实测）：今日视图只画到当前小时（截图里 11 点就只剩 00:00~11:00），
+// 横轴长度随时刻变化、刻度本身也在变，无法横向比较。修法是后端按窗口全枚举
+// 补空桶，前端只消费不再自算（口径单一来源），积分图也用同一份刻度。
+{
+  const need45 = [];
+  const check45 = (name, pass, extra = "") => need45.push([name, pass, extra]);
+  const bodyOf = (name) => {
+    const at = raw.indexOf(`function ${name}(`);
+    if (at < 0) return "";
+    const brace = raw.indexOf("{", at);
+    let depth = 0;
+    for (let i = brace; i < raw.length; i++) {
+      if (raw[i] === "{") depth++;
+      else if (raw[i] === "}" && --depth === 0) return raw.slice(brace, i + 1);
+    }
+    return "";
+  };
+
+  const axisBody = bodyOf("usageAxisKeys");
+  check45("usageAxisKeys 函数体可定位", axisBody.length > 100, `len=${axisBody.length}`);
+  check45("今日视图固定 24 个小时桶（与「当前几点」无关）",
+    /for \(let h = 0; h < 24; h\+\+\)/.test(axisBody), axisBody.slice(0, 160));
+  check45("多日视图按窗口天数逐日枚举（缺数据的日子也有刻度）",
+    /for \(let i = days - 1; i >= 0; i--\)/.test(axisBody), axisBody.slice(0, 160));
+
+  const usageBody = bodyOf("renderUsageChart");
+  check45("token 图横轴直接用后端下发的 by_day（不在前端另算）",
+    /const dates = byDay\.map\(\(d\) => d\.date\)/.test(usageBody));
+
+  const creditBody = bodyOf("renderCreditChart");
+  check45("积分图横轴用 usageAxisKeys（与 token 图同刻度）",
+    /const dates = usageAxisKeys\(usageDays\)/.test(creditBody), creditBody.slice(0, 300));
+  check45("积分图不再用「只含有消耗的时段」建横轴",
+    !/new Set\(spends\.map\(\(e\) => fmtDay\(e\.ts\)\)\)/.test(creditBody));
+  check45("积分图今日视图按小时归桶（fmtHour）",
+    /usageDays === 1 \? fmtHour\(ts\) : fmtDay\(ts\)/.test(creditBody));
+
+  for (const [label, pass, extra] of need45) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}${!pass && extra ? `  ← ${extra}` : ""}`);
+    if (!pass) failed++;
+  }
+}
+
 // ---- 场景 5：自定义渠道弹层独立 + 模型一键导入（R81）----
 {
   const need5 = [];
@@ -1284,6 +1530,211 @@ for (const [label, re] of uniq) {
     !/id="lcCallbackUrl"[^>]*style=/.test(html));
 
   for (const [label, pass, extra] of needCb) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}${!pass && extra ? `  ← ${extra}` : ""}`);
+    if (!pass) failed++;
+  }
+}
+
+// ---- 渠道配色单一来源（R99）----
+// 背景：折线图 chColor() 读 --ch-<类名> 变量取色，但 Kilo/MiniMax/LobsterAI/
+// ZCode/Gemini/CodeArts 六个渠道只在 .badge.x 里写死 hex、没有对应变量，
+// chColor() 读不到就全部回退 --ch-custom，图上这 6 条线同色且与列表徽章对不上。
+// 这里锁住三件事：① 每个渠道都有 --ch-* 变量且徽章走变量；② 徽章统一经
+// chBadge() 取色（与折线同源）；③ 自定义渠道色按黄金角均分、数量再多也不撞色。
+{
+  const needPal = [];
+  const checkPal = (name, pass, extra = "") => needPal.push([name, pass, extra]);
+  // 渠道短类名从 app.js 的 CH_CLASS 真源派生，不再手抄一份（手抄的名单漏了 custom，
+  // 导致 .badge.custom 改回硬编码 hex 也能全绿）。
+  const CH_CLASS_SRC = raw.match(/const CH_CLASS = (\{[^}]*\});/);
+  const CH_CLASS = CH_CLASS_SRC ? new Function("return (" + CH_CLASS_SRC[1] + ")")() : {};
+  const CH = [...new Set(Object.values(CH_CLASS)), "custom"];
+  const BUILTIN_CH = Object.values(CH_CLASS);
+
+  checkPal(`${BUILTIN_CH.length} 个内建渠道都有 --ch-* 颜色变量`,
+    BUILTIN_CH.every((c) => new RegExp(`--ch-${c}:\\s*#[0-9a-fA-F]{6}`).test(css)));
+
+  // .badge.custom 也必须在扫描范围内（它是兜底色，同样不许写死 hex）。
+  checkPal(".badge.x 全部走 var(--ch-x)，CSS 里不再硬编码渠道色",
+    CH.every((c) => new RegExp(`\\.badge\\.${c}\\s*\\{\\s*background:\\s*var\\(--ch-${c}\\);`).test(css)),
+    CH.filter((c) => !new RegExp(`\\.badge\\.${c}\\s*\\{\\s*background:\\s*var\\(--ch-${c}\\);`).test(css)).join(", "));
+
+  // 徽章只有 chBadge() 一个出口：任何手写的 `<span class="badge ...">` 都会让
+  // 自定义渠道退回 .badge.custom 的单色、并让卡片筛选失效（账号卡片曾长期手拼）。
+  // 旧断言只查 `class="badge ${chClass(` —— 那写法根本不存在，等于空断言。
+  // 先剥注释（chBadge 的说明文字里就举了反例写法），再排除 chBadge 自身的实现行。
+  const rawNoComment = raw.replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const handBadge = [...rawNoComment.matchAll(/<span class="badge[ "`]/g)]
+    .filter((m) => !/style="background:\$\{chColor\(k[^)]*\)\}"/.test(rawNoComment.slice(m.index, m.index + 120)));
+  checkPal("徽章统一经 chBadge() 渲染（底色 = chColor()，与折线同源）",
+    /function chBadge\(k, list\) \{/.test(raw) &&
+    raw.includes("style=\"background:${chColor(k, list)}\"") &&
+    handBadge.length === 0,
+    handBadge.length ? `仍有 ${handBadge.length} 处手拼徽章` : "");
+
+  checkPal("自定义渠道色按序号黄金角均分，不用固定色池取模",
+    raw.includes("const CUSTOM_GOLDEN_ANGLE = 137.508") &&
+    raw.includes("customChannelColor(k, list)") &&
+    !raw.includes("CUSTOM_PALETTE["));
+
+  // 自定义渠道取色缓存必须带序号：只按渠道名缓存时，删/调序后同名渠道会返回
+  // 过期颜色（与列表序号对不上，且可能与其他渠道撞色）。
+  checkPal("自定义渠道色缓存键含序号（删/调序后不会返回过期颜色）",
+    raw.includes("const ck = `${k}#${idx}`") && raw.includes("_customColorCache[ck]"));
+
+  // 账号卡片的筛选靠 data-group（渠道 key），不靠徽章类名：自定义渠道的短类名
+  // 一律是 custom，拿类名反查会把它们全归到同一个 key 上（且 CLS_KIND 里没有 custom）。
+  checkPal("账号卡片带 data-group（渠道 key），筛选不靠徽章类名反查",
+    /<div class="acct-card[^"]*" data-group="\$\{esc\(a\.group/.test(raw) &&
+    raw.includes("card.dataset.group") &&
+    !raw.includes("CLS_KIND"));
+
+  checkPal("自定义渠道色白字对比度自动达标（黄/绿色相压暗到 ≥4.5）",
+    raw.includes("for (let l = 42; l >= 22; l--)") &&
+    raw.includes("1.05 / (relLuminance(hex) + 0.05) >= 4.5"));
+
+  // 内建 21 色两两可辨：完全同色会导致图上两条线重叠（原 zcode/qwenwork、
+  // gemini/wb、codearts/qoder、lobsterai/loomy 四对完全相同）
+  const hexOf = {};
+  for (const c of CH) {
+    const m = css.match(new RegExp(`--ch-${c}:\\s*(#[0-9a-fA-F]{6})`));
+    if (m) hexOf[c] = m[1].toLowerCase();
+  }
+  const dup = [];
+  const names = Object.keys(hexOf);
+  for (let i = 0; i < names.length; i++)
+    for (let j = i + 1; j < names.length; j++)
+      if (hexOf[names[i]] === hexOf[names[j]]) dup.push(`${names[i]}=${names[j]}`);
+  checkPal("21 个内建渠道色两两不同（无完全同色）", dup.length === 0, dup.join(", "));
+
+  checkPal("渠道按钮配色全部走 var(--ch-*)，CSS 里无硬编码 hex",
+    !/\.btn\.primary\.alt[^{]*\{[^}]*#[0-9a-fA-F]{6}/.test(css));
+
+  checkPal("每个渠道按钮都有专属 .btn.primary.alt.<类名> 规则",
+    CH.every((c) => new RegExp(`\\.btn\\.primary\\.alt\\.${c}\\s*\\{`).test(css)),
+    CH.filter((c) => !new RegExp(`\\.btn\\.primary\\.alt\\.${c}\\s*\\{`).test(css)).join(", "));
+
+  // 渠道按钮必须带 `alt <渠道短类名>`。两种漏法都要拦：
+  //   ① 完全裸的 `btn primary`（btnAddWB 曾如此，靠 --primary 恰好等于 --ch-wb 蒙对）；
+  //   ② `btn primary alt` 但没跟渠道类名（落到兜底色）。
+  {
+    const chBtn = [...html.matchAll(/<button class="btn primary([^"]*)" id="(btnAdd\w+|btnOpenCustomModels)"/g)]
+      .map((m) => ({ id: m[2], cls: m[1].trim() }));
+    const badCls = chBtn.filter((b) => {
+      if (b.id === "btnOpenCustomModels") return !/\balt custom\b/.test(b.cls);
+      const m = b.cls.match(/\balt\s+(\S+)/);
+      return !m || !CH.includes(m[1]);
+    });
+    checkPal("index.html 的渠道按钮都带 alt <渠道短类名> 修饰类（裸 btn primary 会落到 --primary）",
+      chBtn.length > 0 && badCls.length === 0,
+      badCls.map((b) => `${b.id}=「btn primary ${b.cls}」`).join(", "));
+  }
+
+  // 全仓扫描：渠道类名出现在任何 CSS 规则里时，颜色属性必须走 var(--ch-*)。
+  // 历史坑：.badge.oczen 被重复定义两次（后一条写死 #475569 覆盖变量版）、
+  // .fees .ch-header.x 七处仍是调整前的旧 hex，改色板时会静默不生效。
+  {
+    const chSel = new RegExp(`\\.(?:badge|ch-header|btn\\.primary\\.alt|btn\\.alt)\\.(${CH.join("|")})\\b[^{]*\\{([^}]*)\\}`, "g");
+    const bad = [];
+    for (const m of css.matchAll(chSel)) {
+      const body = m[2];
+      // 允许 #fff/#ffffff（白字）；其余 hex 一律视为硬编码渠道色
+      for (const hex of body.match(/#[0-9a-fA-F]{3,8}/g) || []) {
+        if (!/^#(?:fff|ffffff)$/i.test(hex)) bad.push(`.${m[1]}=${hex}`);
+      }
+    }
+    checkPal("渠道相关 CSS 规则里没有硬编码颜色（白字除外）", bad.length === 0, bad.join(", "));
+
+    const dupSel = [];
+    for (const c of CH) {
+      for (const kind of ["badge", "btn.primary.alt"]) {
+        const re = new RegExp(`^\\.${kind.replace(".", "\\.")}\\.${c}\\s*\\{`, "gm");
+        const n = (css.match(re) || []).length;
+        if (n > 1) dupSel.push(`${kind}.${c}×${n}`);
+      }
+    }
+    checkPal("渠道 CSS 规则无重复定义（重复会互相覆盖）", dupSel.length === 0, dupSel.join(", "));
+
+    // .ch-header 是费率表改 tab 布局前的表头行，前端已不再渲染（app.js 无 ch-header）。
+    // 保留 23 条规则只会让人误以为费率表头还吃渠道色 —— R99 曾把它们从 hex 改成
+    // var(--ch-*) 却没生效过。这里锁住「有规则必有渲染」。
+    const cssNoComment = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const rawNoComment2 = raw.replace(/^\s*\/\/.*$/gm, "");
+    checkPal("CSS 里的渠道配色选择器都有对应的渲染点（无死规则）",
+      !/\.ch-header/.test(cssNoComment) && !/class="ch-header/.test(rawNoComment2),
+      /\.ch-header/.test(cssNoComment) ? "style.css 仍有 .ch-header 死规则" : "app.js 仍在渲染 ch-header");
+  }
+
+  // ---- 渠道名单一致性（同一份渠道集合在前后端各写一份，漂移会静默丢渠道）----
+  {
+    // 1) 前端保留名 vs 后端 BuiltinKinds()：前端漏一个 → 不拦同名、后端才报错。
+    const reservedSrc = raw.match(/const RESERVED_CHANNEL_NAMES = new Set\(\[([\s\S]*?)\]\)/);
+    const reserved = reservedSrc ? new Function("return [" + reservedSrc[1] + "]")() : [];
+    const goKinds = [...readFileSync(new URL("../internal/provider/provider.go", import.meta.url), "utf8")
+      .matchAll(/^\t[A-Za-z]+\s+Kind = "([a-z]+)"/gm)].map((m) => m[1]);
+    const missingReserved = goKinds.filter((k) => !reserved.includes(k));
+    checkPal("前端 RESERVED_CHANNEL_NAMES 覆盖全部内建渠道（与 provider.BuiltinKinds 同集）",
+      missingReserved.length === 0, `缺 ${missingReserved.join(", ")}`);
+
+    // 2) 积分汇总条顺序：漏渠道 → 该渠道被按字母序垫到最末（注释却说与按钮布局一致）。
+    const orderSrc = raw.match(/const CH_SUMMARY_ORDER = (\[[\s\S]*?\]);/);
+    const order = orderSrc ? new Function("return " + orderSrc[1])() : [];
+    const missingOrder = BUILTIN_CH
+      .map((cls) => Object.keys(CH_CLASS).find((k) => CH_CLASS[k] === cls))
+      .filter((k) => k && !order.includes(k));
+    checkPal("CH_SUMMARY_ORDER 覆盖全部内建渠道（漏项会按字母序垫到最末）",
+      missingOrder.length === 0, `缺 ${missingOrder.join(", ")}`);
+
+    // 3) 无签到渠道必须有无签到文案：落兜底「无签到」会把「自动领日活」说错。
+    const noExpSrc = raw.match(/const NO_EXPLICIT_CHECKIN = new Set\(\[([^\]]*)\]\)/);
+    const noExp = noExpSrc ? new Function("return [" + noExpSrc[1] + "]")() : [];
+    const tagSrc = raw.match(/const NO_CHECKIN_TAG = (\{[^}]*\});/);
+    const tags = tagSrc ? new Function("return (" + tagSrc[1] + ")")() : {};
+    const missingTag = noExp.filter((k) => !(k in tags));
+    checkPal("NO_EXPLICIT_CHECKIN 的每个渠道都有专属状态文案（否则落兜底「无签到」）",
+      missingTag.length === 0, `缺 ${missingTag.join(", ")}`);
+
+    // 4) 渠道显示名只有一个来源：CH_NAMES 这类别名会让图例与徽章各走一份。
+    checkPal("渠道显示名只有一个来源（不再有 CH_NAMES 之类的别名表）",
+      !/const CH_NAMES\b/.test(raw) && /const chLabel = \(k\) => CH_LABEL\[k\]/.test(raw));
+
+    // 5) 配色规范文档必须与 CSS 实际色值一致（R99 文档化）。
+    // 为什么需要：docs/渠道配色规范.md 把 21 个色值当「规范基线」公布，一旦有人改
+    // CSS 不改文档，文档就变成错误信息（比没文档更糟——后来者会按错的基线去改）。
+    // 这里逐行比对 §3 色值表的 hex 与 :root 的 --ch-*，任一不一致即失败。
+    {
+      const docPath = new URL("../docs/渠道配色规范.md", import.meta.url);
+      let doc = "";
+      try { doc = readFileSync(docPath, "utf8"); } catch (e) { /* 缺文档下面会报 */ }
+      const rootHex = {};
+      for (const m of css.matchAll(/--ch-([a-z]+):\s*(#[0-9a-fA-F]{6})/g)) rootHex[m[1]] = m[2].toLowerCase();
+      // 表格行形如：| 1 | `traecode` | `traecode` | TraeCode | `#0284c7` | 4.10 | ...
+      // 第 2 格是 **CSS 短类名**（对应 `--ch-<类名>`），第 3 格是渠道 key。
+      // 按格切分而不是写死整行形状：表头列数以后还会变（加指标列），
+      // 写死正则会让“只是加了列”也变成测试失败（假失败同样是噪声）。
+      const docHex = {};
+      for (const line of doc.split("\n")) {
+        if (!/^\|\s*\d+\s*\|/.test(line)) continue;
+        const cells = line.split("|").map((c) => c.trim());
+        const cls = (cells[2] || "").replace(/`/g, "");
+        const hex = (line.match(/`(#[0-9a-fA-F]{6})`/) || [])[1];
+        if (cls && hex) docHex[cls.toLowerCase()] = hex.toLowerCase();
+      }
+      const keys = Object.keys(rootHex).filter((k) => k !== "custom");
+      const missing = keys.filter((k) => !docHex[k]);
+      const drift = keys.filter((k) => docHex[k] && docHex[k] !== rootHex[k])
+        .map((k) => `${k}: CSS ${rootHex[k]} ≠ 文档 ${docHex[k]}`);
+      const extra = Object.keys(docHex).filter((k) => !rootHex[k])
+        .map((k) => `文档有但 CSS 无: ${k}`);
+      checkPal("配色规范文档的色值表与 :root 的 --ch-* 逐个一致（改色必须同步文档）",
+        doc !== "" && missing.length === 0 && drift.length === 0 && extra.length === 0,
+        [doc === "" ? "缺 docs/渠道配色规范.md" : "",
+         missing.length ? `文档缺 ${missing.join(", ")}` : "",
+         ...drift, ...extra].filter(Boolean).join("; "));
+    }
+  }
+
+  for (const [label, pass, extra] of needPal) {
     console.log(`  ${pass ? "✅" : "❌"} ${label}${!pass && extra ? `  ← ${extra}` : ""}`);
     if (!pass) failed++;
   }
