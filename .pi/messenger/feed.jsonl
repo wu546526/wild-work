@@ -1,19 +1,3 @@
-{"ts":"2026-10-13T13:11:54.526Z","type":"edit","agent":"OakYak","target":"/Users/wdl-ai/projects/wild-work/internal/traework/solosse.go"}
-{"ts":"2026-10-13T13:12:21.336Z","type":"edit","agent":"OakYak","target":"/Users/wdl-ai/projects/wild-work/internal/traework/solosse.go"}
-{"ts":"2026-10-13T13:13:43.214Z","type":"edit","agent":"OakYak","target":"/Users/wdl-ai/projects/wild-work/internal/traework/mirror_cache_read_test.go"}
-{"ts":"2026-10-13T13:14:01.140Z","type":"test","agent":"OakYak","preview":"passed"}
-{"ts":"2026-10-13T13:14:14.212Z","type":"test","agent":"OakYak","preview":"passed"}
-{"ts":"2026-10-13T13:16:21.367Z","type":"commit","agent":"OakYak","preview":"Merge origin/master (v2.7.1): 保留远端 #104 NormalizeUsageShape 权威实现，摘除本地 mirror 子集；排队心跳观测与防癫守卫共存"}
-{"ts":"2026-10-13T13:25:45.051Z","type":"edit","agent":"OakYak","target":"/Users/wdl-ai/WorkSpace/patch-guard-readonly-20261013.py"}
-{"ts":"2026-10-13T13:26:12.548Z","type":"edit","agent":"OakYak","target":"/Users/wdl-ai/projects/wild-work/scripts/patch-guard-readonly-20261013.py"}
-{"ts":"2026-10-13T13:27:22.099Z","type":"edit","agent":"OakYak","target":"/Users/wdl-ai/projects/wild-work/scripts/patch-guard-tests-20261013.py"}
-{"ts":"2026-10-13T13:28:05.066Z","type":"edit","agent":"OakYak","target":"/Users/wdl-ai/projects/wild-work/scripts/patch-guard-nettests-20261013.py"}
-{"ts":"2026-10-13T14:55:09.184Z","type":"leave","agent":"OakYak"}
-{"ts":"2026-10-14T14:45:59.862Z","type":"test","agent":"TrueBear","preview":"passed"}
-{"ts":"2026-10-14T14:46:08.751Z","type":"test","agent":"TrueBear","preview":"passed"}
-{"ts":"2026-10-14T14:54:02.586Z","type":"leave","agent":"TrueBear"}
-{"ts":"2026-10-16T05:14:24.097Z","type":"commit","agent":"KeenWolf","preview":"Merge origin/master (v2.7.3 + v2.8.0): AGENTS.md 取远端正典版（R1-R71 + 封号禁令 §0.1，引用 docs/决议项.md 已更新）；本地瘦身孤儿文件保留工作区不入库"}
-{"ts":"2026-10-16T05:15:01.627Z","type":"commit","agent":"KeenWolf","preview":"fix(agents): 修复 merge 中间态——AGENTS.md 恢复远端正典版（R1-R71+封号禁令），清除冲突标记"}
 {"ts":"2026-10-16T05:15:52.266Z","type":"test","agent":"KeenWolf","preview":"passed"}
 {"ts":"2026-10-16T07:26:15.510Z","type":"leave","agent":"KeenWolf"}
 {"ts":"2026-10-16T13:45:02.396Z","type":"join","agent":"QuickTiger"}
@@ -62,3 +46,6 @@
 {"ts":"2026-10-18T23:00:56.497Z","type":"commit","agent":"RedOwl","preview":"docs: v2.9.1 升级验收 evidence（UI 截图+链路记录）+ evidence 目录入白名单"}
 {"ts":"2026-10-18T23:10:43.253Z","type":"edit","agent":"RedOwl","target":"/Users/wdl-ai/projects/wild-work/temp/patch-auditguard-v1130.py"}
 {"ts":"2026-10-18T23:14:23.590Z","type":"leave","agent":"RedOwl"}
+{"ts":"2026-10-21T01:56:50.607Z","type":"join","agent":"PureQuartz"}
+{"ts":"2026-10-21T01:56:57.190Z","type":"leave","agent":"PureQuartz"}
+{"ts":"2026-10-21T01:56:57.258Z","type":"join","agent":"JadeNova"}
