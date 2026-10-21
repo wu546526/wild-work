@@ -36,3 +36,9 @@
 - 沿用上次两项：audit-guard R4-launchd-mutation 误报、auto 守护 REBASE 状态未防护
 - pre-commit hook 本次 merge 提交正常通过（未复现上次 420s 超时问题）
 - 本机决议改号已三段（R72→R97→R109→R118），若上游后续发布再用到 R118，需第四次改号——建议上游同步本机条目时一并固定编号
+
+## 追加：跟进上游 fd0df9f（2026-10-21 16:2x，同日第二次跟进）
+- 上游追加提交 fd0df9f（raccoon 等响应头 60s→180s），commit message 使用决议号 **R118** ——与本机条目第四次撞号
+- merge 28f35cc：AGENTS.md 两处冲突保留本机精简版（范围刷 R1–R119）；决议项.md 取上游 R118（raccoon）+ 本机条目四度改号 **R118→R119**，补记更新四段脉络（R72→R97→R109→R118→R119）
+- 三绿复验：47 包 ok 0 FAIL；产物 16:2x 重建三件；kickstart 重启 PID 39810→49846，日志 0 异常，401/200 正常
+- 备份仓进度：wu546526/wild-work-backup 已建（API），推送被拒两次——①浅克隆（unshallow 已修复）②主人 PAT 缺 workflow scope（.github/workflows/build.yml 上传被拒，等主人加 scope 后重推 master+tags）
