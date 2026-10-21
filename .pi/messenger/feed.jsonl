@@ -49,3 +49,7 @@
 {"ts":"2026-10-21T07:49:54.650Z","type":"join","agent":"OakPhoenix"}
 {"ts":"2026-10-21T07:50:04.188Z","type":"leave","agent":"OakPhoenix"}
 {"ts":"2026-10-21T07:50:04.269Z","type":"join","agent":"RedTiger"}
+{"ts":"2026-10-21T07:54:35.004Z","type":"commit","agent":"RedTiger","preview":"auto: feed.jsonl 合并前落盘（pre-upgrade-v2.9.4）"}
+{"ts":"2026-10-21T07:57:37.686Z","type":"edit","agent":"RedTiger","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
+{"ts":"2026-10-21T08:04:50.550Z","type":"commit","agent":"RedTiger"}
+{"ts":"2026-10-21T08:05:55.620Z","type":"test","agent":"RedTiger","preview":"passed"}
