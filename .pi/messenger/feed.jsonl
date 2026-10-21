@@ -56,3 +56,5 @@
 {"ts":"2026-10-21T02:14:54.712Z","type":"commit","agent":"JadeNova","preview":"merge: v2.9.3 升级合并——冲突裁定（AGENTS.md 保留本机精简版+R109/快照 20261021；决议项.md 取上游 R98-R108+本机 R97 改号 R109）"}
 {"ts":"2026-10-21T02:15:48.629Z","type":"test","agent":"JadeNova","preview":"passed"}
 {"ts":"2026-10-21T02:16:27.717Z","type":"test","agent":"JadeNova","preview":"passed"}
+{"ts":"2026-10-21T02:18:54.729Z","type":"edit","agent":"JadeNova","target":"docs/evidence/upgrade-v2.9.3-20261021.md"}
+{"ts":"2026-10-21T02:18:58.522Z","type":"commit","agent":"JadeNova","preview":"docs: v2.9.3 升级验收 evidence（冲突裁定+构建+服务验证全链路）"}
