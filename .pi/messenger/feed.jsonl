@@ -54,3 +54,4 @@
 {"ts":"2026-10-21T08:04:50.550Z","type":"commit","agent":"RedTiger"}
 {"ts":"2026-10-21T08:05:55.620Z","type":"test","agent":"RedTiger","preview":"passed"}
 {"ts":"2026-10-21T08:07:32.960Z","type":"edit","agent":"RedTiger","target":"/Users/wdl-ai/projects/wild-work/docs/evidence/upgrade-v2.9.4-20261021.md"}
+{"ts":"2026-10-21T08:07:34.689Z","type":"commit","agent":"RedTiger","preview":"docs: v2.9.4 升级验收 evidence（冲突裁定+三段改号 R118+构建+服务验证全链路）"}
