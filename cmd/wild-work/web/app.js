@@ -1297,9 +1297,92 @@ function refreshTabBalances() {
   });
 }
 
+// feeChannelAccessHtml 费率页里「自定义渠道」的接入点一行（R119）：
+// 面板被当成「模型接入点总表」用，需要一眼看到每个渠道走哪条线、用哪把 key。
+// 内建渠道没有 base_url/api_key（endpoint 在代码里写死）⇒ 返回空串，不占位。
+// key 只显示脱敏值：明文绝不随费率接口批量下发，只在用户点「复制」那一刻按需取（见 copyCustomKey）。
+function feeChannelAccessHtml(ch) {
+  if (!ch || !ch.base_url) return "";
+  const key = ch.api_key_masked || "（未配置 key）";
+  return `<div class="fee-access">
+    <span class="fee-access-k">接入点</span><code class="fee-access-v fee-copy-url" role="button" tabindex="0"
+      data-copy="${esc(ch.base_url)}" title="点击复制接入点：${esc(ch.base_url)}">${esc(ch.base_url)}</code>
+    <span class="fee-access-k">api-key</span><code class="fee-access-v fee-copy-key" role="button" tabindex="0"
+      data-ch="${esc(ch.channel)}" title="点击复制完整 api-key（此时才向后端取明文，不批量下发）">${esc(key)}</code>
+    <!-- R122：「显示全部模型」开关——默认关（只列已添加的），打开则**立即**拉一次该渠道 /models，
+         把上游全部模型（含能力）列在旁边，不写进配置。包在 span 里而不是写进 .switch：
+         .switch 本身是 42x24 的定位盒子，把文字塞进去会被clip 掉 -->
+    <span class="fee-all-wrap" title="打开后立即拉取该接入点的 /models，列出全部可添加模型与能力（只展示，不写入配置）">
+      <label class="switch"><input type="checkbox" data-allmodels="${esc(ch.channel)}"${feeShowAll.has(ch.channel) ? " checked" : ""}><span class="slider"></span></label>
+      <span class="fee-access-k">显示全部模型</span>
+    </span>
+  </div>`;
+}
+
+// feeShowAll / feeAllData：费率页「显示全部模型」的开关状态与拉取结果。
+// renderFees 每 30s 随 loadFees 重渲染，这两个集合必须活在模块级，否则开关一刷新就丢。
+const feeShowAll = new Set();
+const feeAllData = {};
+
+// feeAllBoxHtml 渲染拉取结果：已添加的标「已添加」，未添加的标「未添加」（只展示，
+// 真要添加回自定义渠道面板点「＋ 模型」）。能力沿用 capSummaryHtml，不编造默认值。
+function feeAllBoxHtml(chName) {
+  const d = feeAllData[chName];
+  if (!d) return `<div class="fee-all-box"><span class="hint">（正在拉取…）</span></div>`;
+  if (d.err) return `<div class="fee-all-box"><span class="hint" style="color:var(--danger)">${esc(d.err)}</span></div>`;
+  const rows = d.rows.map((r) => `<span class="fee-all-item${r.added ? " added" : ""}" title="${r.added ? "已添加，可直接使用" : "尚未添加：回「自定义模型」面板点「＋ 模型」加入"}">` +
+    `<code>${esc(r.id)}</code>${capSummaryHtml(r.cap)}${r.added ? "" : "<span class=\"cm-meta cap-unknown\">未添加</span>"}</span>`).join("");
+  return `<div class="fee-all-box"><div class="hint">共 ${d.rows.length} 个（点接入点行的开关可收起）</div>${rows}</div>`;
+}
+
+// toggleFeeAllModels 开关切换：打开时**才**发探测请求（费率页每 30s 轮询，不得把它变常开）。
+// api_key 传脱敏串，后端按渠道名换成真值（与「列表永不收明文」同一口径）。
+async function toggleFeeAllModels(chName, on) {
+  if (!on) { delete feeAllData[chName]; feeShowAll.delete(chName); rerenderFees(); return; }
+  feeShowAll.add(chName);
+  const ch = (renderFees.last || {}).channels ? renderFees.last.channels.find((c) => c.channel === chName) : null;
+  rerenderFees();
+  if (!ch || !ch.base_url) { feeAllData[chName] = { err: "该渠道没有可探测的接入点" }; return void rerenderFees(); }
+  try {
+    const res = await api("/api/config/custom_channel_test", { name: chName, base_url: ch.base_url, api_key: ch.api_key_masked || "" });
+    if (!res || !res.ok) {
+      const tried = ((res && res.tries) || []).map((t) => `${t.url} → ${t.status || t.err || "?"}`).join("； ");
+      feeAllData[chName] = { err: `拉取失败：${(res && res.error) || "上游未返回模型列表"}${tried ? `（试过：${tried}）` : ""}` };
+    } else {
+      // 费率行的 ID 带渠道前缀（`ch/model`，R52），而上游 /models 回的是裸名 ⇒ 比前先剥前缀
+      const bare = (id) => (id && id.startsWith(chName + "/") ? id.slice(chName.length + 1) : id);
+      const added = new Set((ch.models || []).map((m) => bare(m.id || m.model)));
+      const list = res.caps && res.caps.length ? res.caps : (res.models || []).map((id) => ({ id }));
+      feeAllData[chName] = { rows: list.map((c) => ({ id: c.id, cap: c.cap_source ? c : null, added: added.has(c.id) })) };
+    }
+  } catch (e) {
+    feeAllData[chName] = { err: `拉取失败：${e.message}` };
+  }
+  if (feeShowAll.has(chName)) rerenderFees();
+}
+
+// rerenderFees 重画费率区（开关状态变了就得重画）：没有缓存过数据时什么都不做。
+function rerenderFees() {
+  if (renderFees.last) renderFees(renderFees.last);
+}
+
+// copyCustomKey 复制某个自定义渠道的**完整** api-key（R119）：面板平时只拿到脱敏串，
+// 复制要的是可用凭据 ⇒ 只在用户点下去时才请求 /api/config/custom_channel_key 取一次明文。
+// 明文只进剪贴板，不进 DOM、不缓存（与「零 token 落盘」同口径：能不见就不见）。
+async function copyCustomKey(name) {
+  try {
+    const res = await api("/api/config/custom_channel_key", { name });
+    if (!res || !res.ok || !res.api_key) { toast("该渠道未配置 api-key"); return; }
+    copyText(res.api_key, `渠道 ${name} 的 api-key`);
+  } catch (e) {
+    toast(`取 api-key 失败：${e.message}`);
+  }
+}
+
 function renderFees(fees) {
   const box = $("feesBox");
   const channels = fees.channels || [];
+  renderFees.last = fees; // 开关重拉后要能原地重画
 
   if (channels.length === 0) {
     box.innerHTML = `<div class="note">${esc(fees.note || "")}</div>
@@ -1336,45 +1419,54 @@ function renderFees(fees) {
   };
 
   // 上下文标记：模型 ID 后的 (1M)/(180K) 小字标。
-  // has_context = 上游接口真实返回（context_from_api）或本工具手工实测（hand_measured）。
-  // 实测值用带 * 的写法「(1M*)」+ tooltip 标注来源——不把实测冒充成上游官方值，
+  // has_context = 上游接口真实返回 / 本工具手工实测 / 用户在面板手填（R119）。
+  // tooltip 必须如实标出来源——不把实测/手填冒充成上游官方值，
   // 同时也不埋没它（cline 这类渠道上游根本不返回上下文，只能靠实测）。
+  const CAP_SRC_TEXT = { api: "上游接口返回", measured: "本工具实测值（仅供参考，非上游官方声明）", user: "面板手填值（非上游声明）" };
   const ctxTag = (m) => {
     if (!m || !m.has_context || !m.context_window) return "";
-    const hand = m.hand_measured ? "*" : "";
-    const src = m.hand_measured ? "本工具实测值（仅供参考，非上游官方声明）" : "上游接口返回";
-    return ` <span class="ctx-tag${m.hand_measured ? " hand" : ""}" title="上下文窗口：${fmtTokensCompact(m.context_window)} tokens（${src}）">(${fmtTokensCompact(m.context_window)}${hand})</span>`;
+    // cap_source 优先（后端统一口径）；老后端无该字段时退回 hand_measured 二选一
+    const srcKey = m.cap_source || (m.hand_measured ? "measured" : "api");
+    const src = CAP_SRC_TEXT[srcKey] || CAP_SRC_TEXT.api;
+    const hand = srcKey === "api" ? "" : "*";
+    return ` <span class="ctx-tag${hand ? " hand" : ""}" title="上下文窗口：${fmtTokensCompact(m.context_window)} tokens（${src}）">(${fmtTokensCompact(m.context_window)}${hand})</span>`;
   };
 
   // 能力文字摘要，拼进模型 tooltip。
-  // 措辞说明：上游模型列表接口未声明某能力时，本工具不自行断言其「不支持」，
-  // 只说「未声明」；hand_measured（本工具实测）时改说「实测不支持」，如实标出来源。
+  // 措辞说明：能力来源决定「不支持」这三个字能不能说出口（R49/R119）——
+  // 上游未声明 ⇒ 只说「未声明」；实测/手填 ⇒ 说「实测不支持」/「手填未勾选」；
+  // 压根没探测过 ⇒ 说「未探测」，绝不用默认值冒充结论。
   const capText = (m) => {
     if (!m) return null;
-    const yes = [], unknown = [];
-    (m.supports_images ? yes : unknown).push("图像输入");
-    (m.supports_reasoning ? yes : unknown).push("思考模式");
+    const srcKey = m.cap_source || (m.hand_measured ? "measured" : "api");
+    const noText = { api: "上游未声明", measured: "实测不支持", user: "手填未勾选", unknown: "未探测" }[srcKey] || "上游未声明";
+    const yes = [], no = [];
+    (m.supports_images ? yes : no).push("图像输入");
+    (m.supports_reasoning ? yes : no).push("思考模式");
     const parts = [];
     if (yes.length) parts.push(`支持：${yes.join("、")}`);
-    if (unknown.length) parts.push(`${m.hand_measured ? "实测不支持" : "上游未声明"}：${unknown.join("、")}`);
+    if (no.length) parts.push(`${noText}：${no.join("、")}`);
     if (m.reasoning_efforts && m.reasoning_efforts.length) {
       parts.push(`思考档位：${m.reasoning_efforts.join("/")}${m.default_reasoning_effort ? `（默认 ${m.default_reasoning_effort}）` : ""}`);
     }
-    if (m.hand_measured) parts.push("（能力与上下文为本工具实测值，仅供参考）");
+    if (srcKey === "measured") parts.push("（能力与上下文为本工具实测值，仅供参考）");
+    if (srcKey === "user") parts.push("（能力与上下文为您在面板手填，本工具不核实其真实性）");
+    if (srcKey === "unknown") parts.push("（未探测过能力：可在「自定义模型」里点「导入」拉一次上游 /models）");
     return parts.join("；");
   };
 
-  // 模型 id 的 tooltip：能拿到上下文则展示，否则明确说未知
+  // 模型 id 的 tooltip：能拿到上下文则按来源展示，否则明确说未知
   const modelTip = (m) => {
     const parts = [`模型：${m.model}`];
+    const srcKey = m.cap_source || (m.hand_measured ? "measured" : "api");
     if (m.has_context && m.context_window) {
-      const src = m.hand_measured ? "（本工具实测，非上游官方值）" : "";
+      const src = srcKey === "api" ? "" : `（${CAP_SRC_TEXT[srcKey]}）`;
       parts.push(`上下文窗口：${fmtTokensCompact(m.context_window)}${src}`);
       if (m.max_tokens) parts.push(`最大输出：${fmtTokensCompact(m.max_tokens)}`);
     } else {
       parts.push("上下文窗口：未知");
       parts.push("最大输出：未知");
-      parts.push("（上游未提供该信息）");
+      parts.push(srcKey === "unknown" ? "（尚未探测上游，本工具不编造默认值）" : "（上游未提供该信息）");
     }
     const ct = capText(m);
     if (ct) parts.push(ct);
@@ -1449,6 +1541,7 @@ function renderFees(fees) {
     const models = ch.models || [];
     const hidden = ch.channel !== active ? ' class="hidden"' : '';
     html += `<div class="fees-panel${hidden ? ' hidden' : ''}" data-feepanel="${esc(ch.channel)}">`;
+    html += feeChannelAccessHtml(ch); // 自定义渠道才非空：接入点 + Key 一览（R119）
     html += `<table><thead><tr><th>模型</th><th>倍率</th><th>模型</th><th>倍率</th></tr></thead><tbody>`;
     for (let i = 0; i < models.length; i += 2) {
       const m1 = models[i];
@@ -1457,7 +1550,10 @@ function renderFees(fees) {
       const id2 = modelCellHtml(m2, ch.channel);
       html += `<tr><td>${id1}</td><td>${rateCell(m1)}</td><td>${id2}</td><td>${rateCell(m2)}</td></tr>`;
     }
-    html += `</tbody></table></div>`;
+    html += `</tbody></table>`;
+    // 「显示全部模型」开着就把拉取结果列在表格下面（R122）
+    if (feeShowAll.has(ch.channel)) html += feeAllBoxHtml(ch.channel);
+    html += `</div>`;
   }
 
   html += `<div class="note" style="margin-top:8px">${esc(fees.disclaimer || "")}</div>`;
@@ -1482,6 +1578,17 @@ function bindFeesTabs() {
       copyText(cpid.dataset.mid || cpid.textContent, "模型 ID");
       return;
     }
+    // 自定义渠道的接入点 / api-key 一键复制（R119）：key 走按需取明文，不得复制脱敏串
+    const urlc = e.target.closest && e.target.closest("code.fee-copy-url");
+    if (urlc) {
+      copyText(urlc.dataset.copy, "接入点");
+      return;
+    }
+    const keyc = e.target.closest && e.target.closest("code.fee-copy-key");
+    if (keyc) {
+      copyCustomKey(keyc.dataset.ch);
+      return;
+    }
     const btn = e.target.closest(".fees-tab");
     if (!btn) return;
     const ch = btn.dataset.feech;
@@ -1492,11 +1599,21 @@ function bindFeesTabs() {
         else { p.classList.add("hidden"); }
       });
   });
+  // 「显示全部模型」开关（R122）：用 change 委托，开关状态存模块级，重渲染不丢。
+  // 不得放 click：label 包住 input 时 click 会被 label 转发再冒泡一次，双重切换。
+  box.addEventListener("change", (e) => {
+    const sw = e.target.closest && e.target.closest("input[data-allmodels]");
+    if (sw) toggleFeeAllModels(sw.dataset.allmodels, sw.checked);
+  });
   // 键盘可达：模型名支持 Enter/Space 复制（与 role="button" 对应）。
   box.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     const code = e.target.closest("code.fee-model-copy");
-    if (code && box.contains(code)) { e.preventDefault(); copyText(code.dataset.mid, "模型名"); }
+    if (code && box.contains(code)) { e.preventDefault(); copyText(code.dataset.mid, "模型名"); return; }
+    const urlc = e.target.closest("code.fee-copy-url");
+    if (urlc) { e.preventDefault(); copyText(urlc.dataset.copy, "接入点"); return; }
+    const keyc = e.target.closest("code.fee-copy-key");
+    if (keyc) { e.preventDefault(); copyCustomKey(keyc.dataset.ch); }
   });
 }
 
@@ -2129,10 +2246,28 @@ function delTime(t) {
 }
 
 function addTime() {
-  const times = (state.checkin_times || []).slice();
+  // 点「＋」不再**直接**塞入当前时刻（旧行为：想加 21:30 只能先加「现在」再删，
+  // 用户 2026-10-21 报「签到时间添加没法手动选」）。改为就地展开一个原生
+  // <input type="time">，选好再点「确定」；取消 / Esc / 点别处即收起，且不发请求。
+  const box = $("timeEditor");
+  if (!box.hidden) { closeTimeEditor(); return; }
   const now = new Date();
-  const next = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-  if (!times.includes(next)) times.push(next);
+  $("timePicker").value = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  box.hidden = false;
+  $("timePicker").focus();
+}
+
+function closeTimeEditor() {
+  $("timeEditor").hidden = true;
+}
+
+function commitTime() {
+  const v = ($("timePicker").value || "").trim();
+  if (!v) { toast("请先选择时间"); return; }
+  const times = (state.checkin_times || []).slice();
+  if (times.includes(v)) { toast(`${v} 已在列表中`); closeTimeEditor(); return; }
+  times.push(v);
+  closeTimeEditor();
   saveTimes(times.sort());
 }
 
@@ -2335,12 +2470,24 @@ function formatTokenCount(num) {
   return String(num);
 }
 
+// capSourceTag 能力来源小章（R119）：「上游」= /models 声明过，「手填」= 用户在面板填的，
+// 「未探测」= 从来没拉过 / 拉了但上游什么能力字段都没给。
+// 为什么要显示：旧版导入把「1M/64k/全能力」当上游声明写死，面板与 /v1/models
+// 把「不知道」冒充成「上游说的」（R49 同款纪律）；来源标出来后用户才知道该去补哪些。
+// 措辞与费率页 capText() 共用同一套语义，不在两处另维护名单。
+function capSourceTag(src) {
+  const s = src || "unknown";
+  const map = { api: ["上游", "cap-api", "能力/上下文来自上游 /models 声明"], user: ["手填", "cap-user", "能力/上下文由您在面板手填（本工具不核实）"], unknown: ["未探测", "cap-unknown", "未拿到能力信息：点「＋ 模型」拉一次上游 /models；不编造默认值"] };
+  const [txt, cls, tip] = map[s] || map.unknown;
+  return `<span class="cm-meta ${cls}" title="${esc(tip)}">${txt}</span>`;
+}
+
 function renderCustomChList() {
   // R85：每个 Provider 一个区块，Provider 自己一行（信息 + 操作），
   // 它下面的每个模型也各占一行（模型信息 + 操作）。**任何一行都不换行**，
   // 靠横向滚动兜底而不是折行。
   const blocks = editCustomChannels.map((c, i) => {
-    const keyMask = c.api_key ? (c.api_key.length > 8 ? c.api_key.slice(0, 3) + "…" + c.api_key.slice(-4) : "••••••") : "无密钥";
+    const keyMask = c.api_key || "无密钥"; // 后端已脱敏（maskKey），前端再切一遍会把脱敏串切坏（R121）
     const models = c.models || [];
 
     const modelRows = models.map((m, j) => {
@@ -2354,9 +2501,12 @@ function renderCustomChList() {
       if (typeof m === "object" && m.supports_images) caps.push("识图");
       if (typeof m === "object" && (m.supports_reasoning || efforts.length)) caps.push("思考");
       if (typeof m !== "object" || m.supports_tools !== false) caps.push("工具");
+      // 未探测过能力的行不得把「工具」当成已声明显示（上面那个兼容分支在旧数据上永远为真）
+      const srcTag = capSourceTag(typeof m === "object" ? m.cap_source : "");
       return `<div class="cm-model-row">
         <div class="cm-info">
           <code class="cm-model-id" title="${esc(mid)}">${esc(mid)}</code>
+          ${srcTag}
           <span class="cm-meta">上下文 ${esc(ctx)}</span>
           <span class="cm-meta">输出 ${esc(out)}</span>
           <span class="cm-meta ${efforts.length ? "cm-effort" : ""}">${efforts.length ? "档位 " + esc(efforts.join("/")) : "无思考"}</span>
@@ -2372,16 +2522,16 @@ function renderCustomChList() {
         <div class="cm-info">
           ${chBadge(c.name, editCustomChannels)}
           <span class="cm-url" title="${esc(c.base_url)}">${esc(c.base_url)}</span>
-          <span class="cm-key hint" title="${esc(c.api_key || '')}">[${esc(keyMask)}]</span>
+          <span class="cm-key hint" data-ch-name="${esc(c.name)}" style="cursor:pointer"
+            title="点击复制完整 api-key（此时才向后端取明文）">[${esc(keyMask)}]</span>
           <span class="cm-meta">${models.length} 个模型</span>
         </div>
         <button class="btn small cm-btn-edit" data-edit-custom="${i}">编辑</button>
-        <button class="btn small cm-btn-import" data-import-custom="${i}" title="拉取该渠道 /models 返回的模型清单，勾选后批量加入（已有的自动跳过）">导入</button>
-        <button class="btn small cm-btn-add" data-add-model-in="${i}">＋ 模型</button>
+        <button class="btn small cm-btn-add" data-add-model-in="${i}" title="打开模型面板：默认是上游 /models 清单（点 ＋ 加入），第二个页签手填/编辑">＋ 模型</button>
         <button class="btn small danger cm-btn-del" data-del-custom="${i}">删除</button>
       </div>
       <div class="cm-models">
-        ${modelRows || '<div class="cm-model-row cm-empty-row"><span class="hint" style="margin:0">（该 Provider 还没有模型，点「＋ 模型」或「导入」）</span></div>'}
+        ${modelRows || '<div class="cm-model-row cm-empty-row"><span class="hint" style="margin:0">（该 Provider 还没有模型，点「＋ 模型」）</span></div>'}
       </div>
     </div>`;
   }).join("");
@@ -2532,6 +2682,7 @@ function openSettings() {
 }
 
 function closeSettings() {
+  closeTimeEditor(); // 弹层关掉时不留半开的时间选择器
   $("settingsOverlay").classList.add("hidden");
   closeModelSearch();
 }
@@ -2539,17 +2690,25 @@ function closeSettings() {
 // ---------- 渠道编辑弹窗（R82） ----------
 // 主列表只做一行展示，新增/修改渠道都走这个弹窗。
 // editChIdx = -1 表示新增；>=0 表示修改 editCustomChannels[editChIdx]。
+// ceKeyPlain 只活在这个弹窗开关闭期间（R122 眼睛）：明文不回写列表/配置对象，
+// 配置里永远只存用户填的或后端下发的脱敏串，关窗即清。
 let editChIdx = -1;
+let ceKeyPlain = "";
 
 function openChannelEditor(idx) {
   editChIdx = typeof idx === "number" ? idx : -1;
   const ch = editChIdx >= 0 ? editCustomChannels[editChIdx] : null;
   $("channelEditorTitle").textContent = ch ? "编辑渠道" : "新增渠道";
   $("ceName").value = ch ? ch.name : "";
-  $("ceName").disabled = !!ch;      // 渠道标识是模型前缀，改名等于换路由，不允许就地改
+  // R122：放开渠道标识可改（旧版直接 disabled）。改名等于换路由，代价在保存时
+  // 弹确认告知，并由后端级联 config 引用 / 隔离旧 state 快照。
+  $("ceName").disabled = false;
   $("ceURL").value = ch ? ch.base_url : "";
   $("ceKey").value = ch ? (ch.api_key || "") : "";
+  $("ceKey").type = "password"; // 明文不默认展开，眼睛点一下才取
+  ceKeyPlain = "";
   $("ceErr").textContent = "";
+  setCeHint("");
   $("channelEditorOverlay").classList.remove("hidden");
   setTimeout(() => (ch ? $("ceURL") : $("ceName")).focus(), 50);
 }
@@ -2557,100 +2716,299 @@ function openChannelEditor(idx) {
 function closeChannelEditor() {
   $("channelEditorOverlay").classList.add("hidden");
   editChIdx = -1;
+  // 明文不得留在 DOM 里等下一次开窗被误提交（R122）。
+  $("ceKey").value = "";
+  $("ceKey").type = "password";
+  ceKeyPlain = "";
+}
+
+// toggleCeKeyEye API Key 旁的眼睛（R122：编辑态也能看明文，与「点复制取原文」同一口径）。
+// 新增态框里就是用户刚打的字，直接切 type、**不发请求**；
+// 编辑态框里是后端下发的脱敏串，只能那一下按需取回明文。
+async function toggleCeKeyEye() {
+  const inp = $("ceKey");
+  if (inp.type === "text") { inp.type = "password"; setCeHint(""); return; }
+  const name = editChIdx >= 0 ? (editCustomChannels[editChIdx] || {}).name : "";
+  if (!isMaskedKey(inp.value)) {           // 没配 key / 刚填的明文：就地显示
+    inp.type = "text";
+    setCeHint("");
+    return;
+  }
+  if (!name) return setCeHint("请先填渠道标识并保存后再取明文", true);
+  if (ceKeyPlain) { inp.value = ceKeyPlain; inp.type = "text"; return; }
+  setCeHint("正在取回明文…", false);
+  try {
+    const res = await api("/api/config/custom_channel_key", { name });
+    if (!res.ok || !res.api_key) { setCeHint("该渠道未配置 api-key", true); return; }
+    ceKeyPlain = res.api_key;
+    inp.value = ceKeyPlain;
+    inp.type = "text";
+    setCeHint("已显示明文（只有这一条，不随列表下发）", false);
+  } catch (e) {
+    setCeHint("取明文失败：" + e.message, true);
+  }
+}
+
+// stripQuotes 去掉首尾成对引号/反引号：从 markdown 代码块或 curl 示例里粘地址常见。
+function stripQuotes(s) {
+  s = (s || "").trim();
+  const q = `'"\``;
+  if (s.length > 1 && q.includes(s[0]) && s[s.length - 1] === s[0]) return s.slice(1, -1).trim();
+  return s;
+}
+
+// isMaskedKey 认后端下发的脱敏形态（**** / … / ••）。它不是用户真填的密钥，
+// 提交时要原样送回，后端按渠道名找回真实值（与 Go 侧 isMaskedKey 同一口径，两边得同步改）。
+const isMaskedKey = (k) => !!k && (k.includes("****") || k.includes("…") || k.includes("••"));
+
+// looksLikeEndpoint 放宽录入：允许漏协议头（后端按内/外网补 http/https）、允许带 /chat/completions
+// 尾巴（后端会剥）。只拦真正的误粘：含空白、或连 host 形状都不是。
+function looksLikeEndpoint(u) {
+  if (/\s/.test(u)) return false;
+  if (/^https?:\/\//i.test(u)) return true;
+  return /^[a-z0-9.\-]+(:\d+)?(\/|$)/i.test(u);
+}
+
+function setCeHint(msg, bad) {
+  const el = $("ceHint");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.style.color = bad ? "var(--danger)" : "var(--muted)";
+}
+
+// probeCustomChannel 发一次探测：后端做规范化 + 候选根嗅探 + 能力解析（R121）。
+// 脱敏态的 api_key 原样发出，由后端 resolveCustomKey 按渠道名换成真值。
+function probeCustomChannel(ch) {
+  return api("/api/config/custom_channel_test", { name: ch.name, base_url: ch.base_url, api_key: ch.api_key });
+}
+
+// applyProbeResult 把探测结论落回 target.base_url，并写一行可行动的结论。
+// 失败时必须把试过的地址逐条列出来：只说「连接失败」用户无从知道是 key 错还是路径错。
+function applyProbeResult(res, target, setHint) {
+  if (!res) return;
+  if (res.base_url) target.base_url = res.base_url;
+  const bits = [res.models_ok ? `模型目录 ${(res.models || []).length} 个` : "模型目录不可用",
+    res.chat_ok ? "对话端点存在" : "对话端点未确认"];
+  const tail = res.note ? `；${res.note}` : "";
+  if (res.ok) {
+    setHint(`✓ ${target.base_url} ｜ ${bits.join(" ｜ ")}${tail}`, false);
+  } else {
+    const tried = (res.tries || []).map((t) => `${t.url} → ${t.status || t.err || "?"}`).join("； ");
+    setHint(`✗ ${res.error || "没能确认端点"}（${bits.join(" ｜ ")}）${tail}${tried ? ` ｜ 试过：${tried}` : ""}`, true);
+  }
+}
+
+// sniffInto 探测并把确认后的根写回 target（调用方负责把 target.base_url 同步回表单/列表）。
+async function sniffInto(target, setHint) {
+  if (!target.base_url) {
+    setHint("请先填 Base URL", true);
+    return null;
+  }
+  setHint("正在规范化并向上游确认端点…", false);
+  try {
+    const res = await probeCustomChannel(target);
+    applyProbeResult(res, target, setHint);
+    return res;
+  } catch (e) {
+    setHint("识别失败：" + e.message, true);
+    return null;
+  }
+}
+
+// sniffFromEditor 渠道编辑器里的「🔍 识别端点」：把确认后的根回填进输入框（所见即所存）。
+async function sniffFromEditor() {
+  const t = { name: $("ceName").value.trim().toLowerCase(), base_url: stripQuotes($("ceURL").value), api_key: $("ceKey").value.trim() };
+  const res = await sniffInto(t, setCeHint);
+  if (res && t.base_url) $("ceURL").value = t.base_url;
+  return res;
 }
 
 function saveChannelEditor() {
   const name = $("ceName").value.trim().toLowerCase();
-  const url = $("ceURL").value.trim();
-  const key = $("ceKey").value.trim();
+  const url = stripQuotes($("ceURL").value);
+  const key = ceKeyPlain || $("ceKey").value.trim(); // 眼睛取回的明文以它为准（R122）
   const fail = (m) => { $("ceErr").textContent = m; };
   if (!name) return fail("请填入渠道标识");
   if (!/^[a-zA-Z0-9_\-]+$/.test(name)) return fail("渠道标识仅允许字母、数字、下划线、短横线");
-  if (editChIdx < 0 && RESERVED_CHANNEL_NAMES.has(name)) return fail(`渠道标识 ${name} 与内建渠道同名，请另取一个`);
+  if (RESERVED_CHANNEL_NAMES.has(name)) return fail(`渠道标识 ${name} 与内建渠道同名，请另取一个`);
   if (!url) return fail("请填入 Base URL");
-  if (!/^https?:\/\//i.test(url)) return fail("Base URL 必须以 http:// 或 https:// 开头");
+  // 不再硬性要求 https:// 开头（R121）：本地 one-api 常常是 http://127.0.0.1:11434/v1，
+  // 用户从文档里复制的又多是带尾巴的完整地址，交给后端规范化比在这里拦人更合适。
+  if (!looksLikeEndpoint(url)) return fail("Base URL 不像合法地址（形如 api.example.com/v1 或 https://…）");
   if (editChIdx >= 0) {
-    Object.assign(editCustomChannels[editChIdx], { base_url: url.replace(/\/+$/, ""), api_key: key });
-  } else {
-    if (editCustomChannels.some((c) => c.name.toLowerCase() === name)) return fail(`已存在同名渠道 ${name}`);
-    editCustomChannels.push({ name, base_url: url.replace(/\/+$/, ""), api_key: key, models: [], enabled: true });
+    const ch = editCustomChannels[editChIdx];
+    if (name !== ch.name && editCustomChannels.some((c) => c.name.toLowerCase() === name)) return fail(`已存在同名渠道 ${name}`);
+    const changed = ch.base_url !== url || (ch.api_key || "") !== key;
+    const renamed = name !== ch.name;
+    // 改名要用户自己知情：历史流水留在旧名、旧前缀请求立即 400（本工具不做 alias）。
+    if (renamed && !confirm(`把渠道标识 ${ch.name} 改为 ${name}？\n\n· 以 ${ch.name}/ 开头的模型 ID 需改成 ${name}/…（旧前缀会报 unknown channel）\n· 历史用量/积分流水仍记在 ${ch.name} 下，不会跟着改`)) return;
+    if (renamed) pendingRenames.push({ new: name, old: ch.name });
+    Object.assign(ch, { name, base_url: url, api_key: key });
+    closeChannelEditor();
+    renderCustomChList();
+    $("customChOk").textContent = renamed ? `已改名为 ${name}，点「保存全部配置」生效` : "已更新，点击「保存全部配置」生效";
+    $("customChErr").textContent = "";
+    // 改动过接入点就顺手确认一次（异步，不拦保存）：确认到的根会就地回写。
+    if (changed || renamed) sniffInto(ch, (m, bad) => { $("customChErr").textContent = bad ? m : ""; if (!bad) { $("customChOk").textContent = m; renderCustomChList(); } });
+    return;
   }
+  if (editCustomChannels.some((c) => c.name.toLowerCase() === name)) return fail(`已存在同名渠道 ${name}`);
+  // enabled 字段后端已废弃（R83 移除「停用」概念），不再写这个死字段。
+  const idx = editCustomChannels.length;
+  editCustomChannels.push({ name, base_url: url, api_key: key, models: [] });
   closeChannelEditor();
   renderCustomChList();
-  $("customChOk").textContent = "已更新，点击「保存全部配置」生效";
   $("customChErr").textContent = "";
+  // 需求②：Provider 一行一key 填完就自动拉一次 /models 并弹勾选列表，
+  // 不让用户再「先保存→回列表→点导入」三跳。拉失败也不拦保存（只提一句）。
+  $("customChOk").textContent = "已添加，正在规范化并确认端点、拉取模型列表…";
+  openModelPick(idx, "api");
 }
 
-// ---------- 模型管理弹窗（R82） ----------
-// 一行一个模型；新增/修改走 modelEditorOverlay（第三层），删除就地生效。
-let mgrChIdx = -1;
-let editModelIdx = -1;
+// ---------- 模型面板（R122：导入与手填合并成一个 tab panel） ----------
+// 旧版是三个弹窗（模型管理 / 单模型编辑 / 导入勾选）。一个渠道的模型只有两个来路
+// （上游列出来的 / 自己填的），分三个入口只会让用户来回找；列表也从「勾选 → 导入选中」
+// 改成逐行 ＋/− 立即增删：勾完还是要点保存，中间那步没有意义。
+let mgrChIdx = -1;      // 当前面板服务的渠道（editCustomChannels 下标）
+let editModelIdx = -1;  // 手填页签正在编辑的模型下标（-1=新增）
+let pickTab = "api";
+let pendingRenames = [];
+// upstreamModels 只存拉到的原始条目 {id, cap}；「是否已添加」渲染时现算，
+// 不在这里夹 exists/checked 状态，否则增删后要同步两处必漂移。
+let upstreamModels = [];
 
-function renderModelManager() {
+function openModelPick(idx, tab, modelIdx) {
+  const ch = editCustomChannels[idx];
+  if (!ch) return;
+  mgrChIdx = idx;
+  pickTab = tab === "manual" ? "manual" : "api";
+  editModelIdx = typeof modelIdx === "number" ? modelIdx : -1;
+  $("modelPickOverlay").classList.remove("hidden");
+  if (pickTab === "manual") {
+    // 从模型行「编辑」进来时只想改个能力，不该顺手打上游一发请求（手填页签自绘表单）
+    openModelEditor(editModelIdx);
+  } else {
+    switchPickTab("api");
+    loadUpstreamModels();
+  }
+}
+
+// switchPickTab 切页签：只改可见性，不重拉上游（重新拉靠「↻」按钮）。
+function switchPickTab(tab) {
+  pickTab = tab === "manual" ? "manual" : "api";
+  document.querySelectorAll("#modelPickOverlay [data-pick-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.pickTab === pickTab);
+  });
+  $("pickPaneApi").classList.toggle("hidden", pickTab !== "api");
+  $("pickPaneManual").classList.toggle("hidden", pickTab !== "manual");
+  const ch = editCustomChannels[mgrChIdx];
+  $("pickChName").textContent = ch ? `${ch.name}（已配置 ${(ch.models || []).length} 个）` : "";
+  $("btnMeSave").textContent = editModelIdx >= 0 ? "保存此模型" : "添加此模型";
+}
+
+function closeModelPick() {
+  $("modelPickOverlay").classList.add("hidden");
+  $("meId").value = "";
+  upstreamModels = [];
+  mgrChIdx = -1;
+  editModelIdx = -1;
+}
+
+// renderImportList 上游清单逐行：行尾一个 ＋/− 按钮（未添加＝＋，已添加＝－），
+// 已添加的行另给「更新能力」（把旧版编造的默认值洗成上游真值）。
+function renderImportList() {
+  const ch = editCustomChannels[mgrChIdx];
+  if (!ch) { $("importList").innerHTML = ""; return; }
+  const have = new Set((ch.models || []).map((m) => (typeof m === "string" ? m : m.id)));
+  const kw = $("importFilter").value.trim().toLowerCase();
+  const rows = upstreamModels.map((m, i) => {
+    if (kw && !m.id.toLowerCase().includes(kw)) return "";
+    const on = have.has(m.id);
+    const btn = on
+      ? `<button class="btn small danger" data-pick-toggle="${i}" title="从本渠道移除该模型">－</button>` +
+        `<button class="btn small cm-btn-cap" data-apply-cap="${i}"${m.cap ? "" : " disabled"} title="${m.cap ? "用本次拉到的上游能力覆写已存模型（不动模型 ID）" : "本次未拉到该模型的能力信息"}">更新能力</button>`
+      : `<button class="btn small primary" data-pick-toggle="${i}" title="加入本渠道（写入配置仍需点「保存」）">＋</button>`;
+    return `<div class="import-row${on ? " picked" : ""}"><label class="import-name"><code>${esc(m.id)}</code>${capSummaryHtml(m.cap)}</label>${btn}</div>`;
+  }).join("");
+  $("importList").innerHTML = rows || '<div class="hint">（没有匹配的模型）</div>';
+  switchPickTab(pickTab); // 同步标题里的「已配置 N 个」与按钮文案
+}
+
+// togglePickModel 行尾 ＋/−：直接改编辑态（与删模型行一致，统一由「保存」落盘）。
+function togglePickModel(i) {
+  const ch = editCustomChannels[mgrChIdx];
+  const row = upstreamModels[i];
+  if (!ch || !row) return;
+  ch.models = ch.models || [];
+  const k = ch.models.findIndex((m) => (typeof m === "string" ? m : m.id) === row.id);
+  if (k >= 0) {
+    ch.models.splice(k, 1);
+    $("customChOk").textContent = `已移除 ${row.id}，点「保存」生效`;
+  } else {
+    ch.models.push(row.cap ? capToModelConfig(row.cap) : { id: row.id });
+    $("customChOk").textContent = `已添加 ${row.id}，点「保存」生效`;
+  }
+  renderCustomChList();
+  renderImportList();
+}
+
+// loadUpstreamModels 拉一次该渠道的上游目录（后端已做规范化 + 候选根嗅探 + 能力解析）。
+async function loadUpstreamModels() {
   const ch = editCustomChannels[mgrChIdx];
   if (!ch) return;
-  const models = ch.models || [];
-  $("modelManagerTitle").textContent = `模型管理 — ${ch.name}（${models.length}）`;
-  $("modelMgrEmpty").style.display = models.length ? "none" : "";
-  $("modelMgrList").innerHTML = models.map((m, j) => {
-    const mid = typeof m === "string" ? m : m.id;
-    const ctxNum = typeof m === "object" ? parseTokens(m.context_window, 0) : 0;
-    const outNum = typeof m === "object" ? parseTokens(m.max_tokens, 0) : 0;
-    const ctx = ctxNum ? formatTokenCount(ctxNum) : "—";
-    const out = outNum ? formatTokenCount(outNum) : "—";
-    const efforts = typeof m === "object" && m.reasoning_efforts ? m.reasoning_efforts : [];
-    const caps = [];
-    if (typeof m === "object" && m.supports_images) caps.push("识图");
-    if (typeof m === "object" && (m.supports_reasoning || efforts.length)) caps.push("思考");
-    if (typeof m !== "object" || m.supports_tools !== false) caps.push("工具");
-    const effTxt = efforts.length ? `思考 ${efforts.join("/")}` : "";
-    return `<div class="model-mgr-row">
-      <code title="${esc(mid)}">${esc(mid)}</code>
-      <span class="mm-meta">${esc(ctx)} / ${esc(out)}</span>
-      ${effTxt ? `<span class="tag ok">${esc(effTxt)}</span>` : ""}
-      <span class="mm-meta">${esc(caps.join("·") || "—")}</span>
-      <button class="btn small" data-edit-model="${j}">编辑</button>
-      <button class="btn small danger" data-del-model="${j}" title="移除该模型">删除</button>
-    </div>`;
-  }).join("");
+  upstreamModels = [];
+  $("importHint").textContent = `从 ${ch.base_url} 的 /models 拉取…`;
+  $("importErr").textContent = "";
+  $("importList").innerHTML = '<div class="hint">加载中…</div>';
+  try {
+    const res = await probeCustomChannel(ch);
+    // 确认过的根就地回写（R121）：用户粘的可能是漏协议头或带 /chat/completions 尾巴的地址。
+    if (res.base_url && res.base_url !== ch.base_url) {
+      ch.base_url = res.base_url;
+      renderCustomChList();
+    }
+    $("importList").innerHTML = "";
+    if (!res.ok) {
+      const tried = (res.tries || []).map((t) => `${t.url} → ${t.status || t.err || "?"}`).join("； ");
+      $("importErr").textContent = `拉取失败：${res.error || "上游未返回模型列表"}${tried ? `（试过：${tried}）` : ""}`;
+      $("importHint").textContent = res.base_url ? `接入点 ${res.base_url}` : "";
+      return;
+    }
+    const caps = res.caps && res.caps.length ? res.caps : null;
+    const list = caps || (res.models || []).filter((id) => id).map((id) => ({ id }));
+    upstreamModels = list.filter((c) => c && c.id).map((c) => ({ id: c.id, cap: caps ? c : null }));
+    const noCap = upstreamModels.filter((m) => !m.cap).length;
+    $("importHint").textContent = `接入点 ${ch.base_url}${res.chat_ok ? "（对话端点已确认）" : ""}｜上游共 ${upstreamModels.length} 个模型。` +
+      (noCap ? `有 ${noCap} 个上游没声明能力，加入后会标「未探测」，需要的话请手动补填。` : "") +
+      "点行尾 ＋ 加入，－ 移除。";
+    renderImportList();
+  } catch (e) {
+    $("importErr").textContent = `拉取失败：${e.message}`;
+    $("importList").innerHTML = "";
+  }
 }
 
-function openModelManager(idx) {
-  mgrChIdx = idx;
-  renderModelManager();
-  $("modelManagerOverlay").classList.remove("hidden");
-}
-
-function closeModelManager() {
-  $("modelManagerOverlay").classList.add("hidden");
-  mgrChIdx = -1;
-}
-
+// ---------- 手填/编辑模型（R122：不再独立弹窗，住在模型面板第 2 个页签） ----------
 function openModelEditor(modelIdx) {
   const ch = editCustomChannels[mgrChIdx];
   if (!ch) return;
   editModelIdx = typeof modelIdx === "number" ? modelIdx : -1;
   const m = editModelIdx >= 0 ? ch.models[editModelIdx] : null;
   const o = typeof m === "object" && m ? m : {};
-  $("modelEditorTitle").textContent = m ? "编辑模型" : "新增模型";
   $("meId").value = m ? (typeof m === "string" ? m : m.id) : "";
-  $("meCtx").value = o.context_window ? formatTokenCount(parseTokens(o.context_window, 0)) : "1M";
-  $("meOut").value = o.max_tokens ? formatTokenCount(parseTokens(o.max_tokens, 0)) : "64k";
+  // 默认值一律留空：旧版新建时预填「1M / 64k / 三能力全勾」，保存即变成「上游声明」写进配置
+  // 并进 /v1/models（R49 禁止编造）。拉不到就空着，由上游列表页签从上游拿或由用户自己填。
+  $("meCtx").value = o.context_window ? formatTokenCount(parseTokens(o.context_window, 0)) : "";
+  $("meOut").value = o.max_tokens ? formatTokenCount(parseTokens(o.max_tokens, 0)) : "";
   $("meEff").value = (o.reasoning_efforts || []).join(", ");
   $("meImg").checked = !!o.supports_images;
   $("meRsn").checked = !!o.supports_reasoning || (o.reasoning_efforts || []).length > 0;
   $("meTools").checked = typeof m === "string" ? true : o.supports_tools !== false;
   $("meErr").textContent = "";
-  $("modelEditorOverlay").classList.remove("hidden");
+  if (!$("modelPickOverlay").classList.contains("hidden") || m) switchPickTab("manual");
+  if ($("meCapSrc")) $("meCapSrc").innerHTML = capSourceTag(o.cap_source) +
+    (m ? "" : ' <span class="hint">新增模型默认不预填任何能力：留空保存就是「未探测」。</span>');
   setTimeout(() => $("meId").focus(), 50);
-}
-
-function closeModelEditor() {
-  $("modelEditorOverlay").classList.add("hidden");
-  editModelIdx = -1;
-  // 从列表直接点 chip 进来时模型管理弹窗是关着的，关掉编辑弹窗后复位 mgrChIdx，
-  // 否则后续「导入」会误用这个残留渠道。
-  if ($("modelManagerOverlay").classList.contains("hidden")) mgrChIdx = -1;
 }
 
 function saveModelEditor() {
@@ -2675,129 +3033,118 @@ function saveModelEditor() {
     reasoning_efforts: efforts,
   };
   if (efforts.length) rec.default_reasoning_effort = efforts[0];
+  // 面板保存的就是人手填的值 ⇒ 标 "user"；一个字都没改（直接点确定）则保留原来源，
+  // 避免把上游声明的能力误标成手填（那会让 tooltip 说「您手填」而逐辑上根本没动）。
+  const prev = editModelIdx >= 0 && typeof ch.models[editModelIdx] === "object" ? ch.models[editModelIdx] : null;
+  const dirty = !prev || ["context_window", "max_tokens", "supports_images", "supports_reasoning", "supports_tools"].some((k) => (prev[k] || 0) !== (rec[k] || 0))
+    || ((prev.reasoning_efforts || []).join(",")) !== efforts.join(",");
+  rec.cap_source = dirty ? "user" : (prev.cap_source || "user");
+  if (!rec.context_window) delete rec.context_window;
+  if (!rec.max_tokens) delete rec.max_tokens;
   if (editModelIdx >= 0) ch.models[editModelIdx] = rec; else ch.models.push(rec);
-  closeModelEditor();
-  renderModelManager();
+  editModelIdx = -1;
   renderCustomChList();
+  renderImportList(); // 行尾的 ＋/− 状态要跟着变
   $("customChOk").textContent = "已更新，点击「保存全部配置」生效";
   $("customChErr").textContent = "";
 }
 
 // ---------- 自定义模型弹窗（R85） ----------
 // 设置里只留一个「配置自定义模型」按钮，实际增删改全在这个弹窗里。
-// 弹窗独立的好处：不用挤在设置的一长串 section 里滚来滚去，且宽度可单独给足。
+// editCustomBaseline 是打开时的快照，用来判「有没有改过」（R122：关闭要带保存语义）。
+let editCustomBaseline = "";
+
 function openCustomModels() {
   editCustomChannels = JSON.parse(JSON.stringify(state.custom_channels || []));
+  editCustomBaseline = JSON.stringify(editCustomChannels);
+  pendingRenames = [];
   renderCustomChList();
   $("customModelsOverlay").classList.remove("hidden");
 }
 
-function closeCustomModels() {
+// closeCustomModels 关闭（R122）：旧版直接把弹层藏起来，用户改完点「关闭」= 全部丢弃，
+// 而按钮长得跟「确定」一样。现改成：有改动先保存（热生效），再刷新模型列表与费率页，
+// 确保新 provider 当场出现在「模型列表和费率」里；保存失败则不关（错误得留在原地）。
+async function closeCustomModels() {
+  if (JSON.stringify(editCustomChannels) !== editCustomBaseline || pendingRenames.length) {
+    const ok = await saveCustomChannels();
+    if (!ok) return; // 保存失败：不关窗，错误已写在 customChErr
+  }
   $("customModelsOverlay").classList.add("hidden");
 }
 
+// saveCustomChannels 提交当前编辑态 + 改名映射，回 true=成功。
+// renames 不能不供：后端只比新旧两张表无法区分「改名」与「删一个 + 新增一个」，
+// 后者会把旧名的真 key 丢到新名上（R122）。
 async function saveCustomChannels() {
   try {
-    await api("/api/config/custom_channels", { channels: editCustomChannels });
-    toast("自定义模型已保存（热生效）");
+    const res = await api("/api/config/custom_channels", { channels: editCustomChannels, renames: pendingRenames });
+    const n = (res && res.renamed) || 0;
+    toast(n ? `自定义模型已保存（热生效），其中 ${n} 个渠道已改名` : "自定义模型已保存（热生效）");
     $("customChErr").textContent = "";
     $("customChOk").textContent = "已保存并立即生效";
-    loadState();
+    pendingRenames = [];
+    editCustomBaseline = JSON.stringify(editCustomChannels);
+    // 刷新两处口径：模型列表（state.models）与费率页（各渠道模型面），新渠道 must 当场出现
+    await Promise.all([loadState(), loadFees()]);
+    return true;
   } catch (e) {
     $("customChErr").textContent = e.message;
     $("customChOk").textContent = "";
+    return false;
   }
 }
 
-// ---------- 模型一键导入（R81） ----------
-// 背景：反代/官方 API 的 /models 端点通常能列出全部可用模型，手填模型 ID 既慢又容易
-// 打错字（打错的模型名不会报错，只在真正请求时 404）。这里拉一次 /models、勾选、批量加入。
-//
-// 默认参数取「保守可用」而不是「最优」：上下文 1M / 输出 64k / 三能力全开，与
-// 手填输入框的默认值一致（用户要精确值可再改表格）。导入只负责把模型**加进编辑态**，
-// 仍需点「保存全部配置」才落盘 —— 与既有「添加模型」交互一致，不引入新的隐式写入。
-let importCtx = { chIdx: -1, models: [] };
-
-// visibleImportIdx 当前筛选条件下可见的模型下标（全选/全不选只作用于可见行，
-// 与「所见即所选」一致；否则筛了 4 条点全选会把 100 条全勾上，用户看不出来）。
-function visibleImportIdx() {
-  const kw = $("importFilter").value.trim().toLowerCase();
-  const out = [];
-  importCtx.models.forEach((m, i) => {
-    if (!kw || m.id.toLowerCase().includes(kw)) out.push(i);
-  });
-  return out;
+// ---------- 能力搬运辅助（R119/R122）----------
+// 上游 /models 尽力解析出的能力原样搬进 ModelConfig，拉不到的字段一律不写。
+// 旧版在这里写死 1M/64k/全能力，面板与 /v1/models 于是把「不知道」说成「上游说的」
+// ——R119 推翻。cap_source="api" 才能被当作声明展示（与后端 custom.ModelCap.ToModelConfig 同口径）。
+function capToModelConfig(c) {
+  const rec = { id: c.id };
+  if (c.context_window) rec.context_window = c.context_window;
+  if (c.max_tokens) rec.max_tokens = c.max_tokens;
+  if (c.supports_images) rec.supports_images = true;
+  if (c.supports_reasoning) rec.supports_reasoning = true;
+  if (c.supports_tools === true || c.supports_tools === false) rec.supports_tools = c.supports_tools;
+  if (c.reasoning_efforts && c.reasoning_efforts.length) rec.reasoning_efforts = c.reasoning_efforts.slice();
+  if (c.default_reasoning_effort) rec.default_reasoning_effort = c.default_reasoning_effort;
+  if (c.cap_source) rec.cap_source = c.cap_source;
+  return rec;
 }
 
-function renderImportList() {
-  const kw = $("importFilter").value.trim().toLowerCase();
-  const rows = importCtx.models.map((m, i) => {
-    if (kw && !m.id.toLowerCase().includes(kw)) return "";
-    // 用 div + 显式 for/id 关联，而不是 label 包裹 input：
-    // label 包裹 input 时点 label 会「先由 label 转发、再被冒泡处理」双重切换
-    // （实测：点 label 反而把刚勾上的取消掉）。显式 for 只触发一次。
-    const cid = `imp-${i}`;
-    return `<div class="import-row"><input type="checkbox" id="${cid}" data-import-pick="${i}"${m.checked ? " checked" : ""}${m.exists ? " disabled" : ""}>` +
-      `<label class="import-name" for="${cid}"><code>${esc(m.id)}</code></label>` +
-      (m.exists ? '<span class="tag neutral" style="margin-left:auto">已存在</span>' : "") +
-      `</div>`;
-  }).join("");
-  $("importList").innerHTML = rows || '<div class="hint">（没有匹配的模型）</div>';
+// capSummaryHtml 上游行后面的能力摘要：拉到什么写什么，拉不到就标「未探测」。
+// 这里绝不能出现「默认 1M」这类括号里补出来的字——那一行就是用户判断
+// 「该不该手工补填」的唯一依据（R119，推翻旧版编造默认值）。
+function capSummaryHtml(c) {
+  if (!c) return `<span class="cm-meta cap-unknown" title="上游没给出该模型的能力/上下文信息">未探测</span>`;
+  const bits = [];
+  if (c.context_window) bits.push(`上下文 ${formatTokenCount(c.context_window)}`);
+  if (c.max_tokens) bits.push(`输出 ${formatTokenCount(c.max_tokens)}`);
+  if (c.supports_images) bits.push("识图");
+  if (c.supports_reasoning) bits.push("思考");
+  if (c.supports_tools === false) bits.push("无工具");
+  if (c.reasoning_efforts && c.reasoning_efforts.length) bits.push(`档位 ${c.reasoning_efforts.join("/")}`);
+  if (!bits.length) return `<span class="cm-meta cap-unknown" title="上游只给了模型 ID，没有能力字段">未探测</span>`;
+  return `<span class="cm-meta cap-api">${esc(bits.join("·"))}</span>`;
 }
 
-async function openModelImport(chIdx) {
-  const ch = editCustomChannels[chIdx];
-  if (!ch) return;
-  importCtx = { chIdx, models: [] };
-  $("importHint").textContent = `从 [${ch.name}] 的 /models 拉取…`;
-  $("importErr").textContent = "";
-  $("importFilter").value = "";
-  $("importList").innerHTML = '<div class="hint">加载中…</div>';
-  $("modelImportOverlay").classList.remove("hidden");
-  try {
-    const res = await api("/api/config/custom_channel_test", { name: ch.name, base_url: ch.base_url, api_key: ch.api_key });
-    if (!res.ok) {
-      $("importErr").textContent = `拉取失败：${res.error || "上游未返回模型列表"}`;
-      $("importList").innerHTML = "";
-      $("importHint").textContent = "";
-      return;
-    }
-    const have = new Set((ch.models || []).map((m) => (typeof m === "string" ? m : m.id)));
-    const ids = (res.models || []).filter((id) => id);
-    importCtx.models = ids.map((id) => ({ id, exists: have.has(id), checked: !have.has(id) }));
-    const fresh = importCtx.models.filter((m) => !m.exists).length;
-    $("importHint").textContent = `上游共 ${ids.length} 个模型，其中 ${fresh} 个未添加（已存在的不可勾选）。勾选后点「导入选中」，再点「保存全部配置」生效。`;
-    renderImportList();
-  } catch (e) {
-    $("importErr").textContent = `拉取失败：${e.message}`;
-    $("importList").innerHTML = "";
-  }
-}
-
-function closeModelImport() {
-  $("modelImportOverlay").classList.add("hidden");
-  importCtx = { chIdx: -1, models: [] };
-}
-
-function confirmModelImport() {
-  const ch = editCustomChannels[importCtx.chIdx];
-  if (!ch) return closeModelImport();
-  ch.models = ch.models || [];
-  let added = 0;
-  for (const m of importCtx.models) {
-    if (!m.checked || m.exists) continue;
-    // 与「添加模型」按钮同款默认值（见 custom-model-add-row 的 input 默认值）
-    ch.models.push({ id: m.id, context_window: 1000000, max_tokens: 64000,
-      supports_images: true, supports_reasoning: true, supports_tools: true, reasoning_efforts: [] });
-    added++;
-  }
-  closeModelImport();
+// applyImportedCap 对「已添加」的模型只覆写能力字段（保留模型 ID 与其他改动）：
+// 旧版导入把 1M/64k 这类编造值写进了配置，重新拉取后必须能就地把它们洗成上游真值，
+// 否则用户只能删了重新加。
+function applyImportedCap(i) {
+  const ch = editCustomChannels[mgrChIdx];
+  const row = upstreamModels[i];
+  if (!ch || !row || !row.cap) return;
+  const k = (ch.models || []).findIndex((m) => (typeof m === "string" ? m : m.id) === row.id);
+  if (k < 0) return;
+  const cap = capToModelConfig(row.cap);
+  cap.id = row.id;
+  ch.models[k] = cap;
+  $("customChOk").textContent = `已用上游能力覆写 ${row.id}，点击「保存全部配置」生效`;
   renderCustomChList();
-  $("customChOk").textContent = added
-    ? `已导入 ${added} 个模型，点击「保存全部配置」生效`
-    : "没有新增模型（选中的都已存在）";
-  $("customChErr").textContent = "";
+  renderImportList();
 }
+
 
 // validateBackupProxy 校验备用上游通道地址，返回 [url, err]（空串合法 = 关闭）。
 // 判据与后端 backuplink.Parse 同源：仅 http/https/socks5，且必须有主机名。
@@ -2827,7 +3174,7 @@ async function testOczenKey() {
   $("proxyErr").textContent = "";
   try {
     let k = $("oczenKeyInput").value.trim();
-    if (k.includes("…")) k = ""; // 脱敏形态 = 未改动，用当前配置值测
+    if (isMaskedKey(k)) k = ""; // 脱敏形态 = 未改动，用当前配置值测
     const r = await api("/api/config/oczen_test", { api_key: k });
     const via = r.via_backup ? "经备用通道" : "直连";
     if (r.ok) {
@@ -2874,7 +3221,7 @@ async function saveSettings() {
   if (kIn.dataset.touched === "1") {
     let k = kIn.value.trim();
     // 值仍是脱敏形态（含 …）则视为未修改，保持服务端现值
-    if (k && k.includes("…")) k = undefined;
+    if (k && isMaskedKey(k)) k = undefined;
     if (k !== undefined) body.oczen_api_key = k; // undefined 时不携带字段 = 不改动；空串 = 清除回匿名
   }
   try {
@@ -3088,6 +3435,20 @@ function bind() {
   $("btnCheckinAll").onclick = checkinAll;
   $("btnRefreshAll").onclick = refreshAll;
   $("btnAddTime").onclick = addTime;
+  $("btnTimeOk").onclick = commitTime;
+  $("btnTimeCancel").onclick = closeTimeEditor;
+  $("timePicker").onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); commitTime(); }
+    else if (e.key === "Escape") { e.preventDefault(); closeTimeEditor(); }
+  };
+  // 点选择器之外的地方即收起（与其它浮层同口径：不落库、不留半开状态）
+  document.addEventListener("click", (e) => {
+    const ed = $("timeEditor");
+    if (ed.hidden) return;
+    const t = e.target;
+    if (ed.contains(t) || t === $("btnAddTime")) return;
+    closeTimeEditor();
+  });
   $("btnCopyUrl").onclick = copyUrl;
   $("btnSubmitCallback").onclick = submitCallback;
   $("btnCancelLogin").onclick = cancelLogin;
@@ -3316,12 +3677,11 @@ function bind() {
       openChannelEditor(+editChBtn.dataset.editCustom);
       return;
     }
-    // 模型行：编辑 / 删除（R85 起模型各占一行，不再有 chip）
+    // 模型行：编辑（进模型面板的手填页签，R122）
     const editModelBtn = e.target.closest("[data-edit-model-in]");
     if (editModelBtn) {
       const [ci, mi] = editModelBtn.dataset.editModelIn.split(":").map(Number);
-      mgrChIdx = ci;                      // 模型编辑弹窗依赖 mgrChIdx 定位渠道
-      openModelEditor(mi);
+      openModelPick(ci, "manual", mi);
       return;
     }
     const delModelBtn = e.target.closest("[data-del-model-in]");
@@ -3335,16 +3695,10 @@ function bind() {
       }
       return;
     }
-    // Provider 行：新增模型
+    // Provider 行：「＋ 模型」直接进面板上游列表页签（R122：导入与手填已合并）
     const addModelBtn = e.target.closest("[data-add-model-in]");
     if (addModelBtn) {
-      mgrChIdx = +addModelBtn.dataset.addModelIn;
-      openModelEditor(-1);
-      return;
-    }
-    const importBtn = e.target.closest("[data-import-custom]");
-    if (importBtn) {
-      openModelImport(+importBtn.dataset.importCustom);
+      openModelPick(+addModelBtn.dataset.addModelIn, "api");
       return;
     }
     const delBtn = e.target.closest("[data-del-custom]");
@@ -3354,82 +3708,57 @@ function bind() {
       renderCustomChList();
       return;
     }
+    // Provider 行的脱敏 key 位：点一下复制完整明文（R119）
+    const keyChip = e.target.closest(".cm-key");
+    if (keyChip && keyChip.dataset.chName) copyCustomKey(keyChip.dataset.chName);
   });
 
   // R82：新增渠道走独立弹窗（不再依赖底部输入行）
   $("btnCustomAdd").onclick = () => openChannelEditor(-1);
   // ---- 自定义模型弹窗（R85）----
   $("btnOpenCustomModels").onclick = () => openCustomModels();
+  // 关闭 = 有改动先保存（R122），与「保存」区别只在关掉窗口；保存失败不关窗。
   $("btnCustomClose").onclick = () => closeCustomModels();
-  $("btnCustomSave").onclick = saveCustomChannels;
+  $("btnCustomSave").onclick = () => saveCustomChannels();
   $("customModelsOverlay").onclick = (e) => { if (e.target === $("customModelsOverlay")) closeCustomModels(); };
 
 
   // ---- 渠道编辑弹窗（R82） ----
   $("btnCeCancel").onclick = () => closeChannelEditor();
+  $("btnCeSniff").onclick = () => sniffFromEditor(); // R121：规范化 + 确认真实端点，结论回填输入框
   $("btnCeSave").onclick = () => saveChannelEditor();
   $("channelEditorOverlay").onclick = (e) => { if (e.target === $("channelEditorOverlay")) closeChannelEditor(); };
   $("ceURL").onkeydown = (e) => { if (e.key === "Enter") saveChannelEditor(); };
 
-  // ---- 模型管理弹窗（R82） ----
-  $("btnMgrClose").onclick = () => closeModelManager();
-  $("modelManagerOverlay").onclick = (e) => { if (e.target === $("modelManagerOverlay")) closeModelManager(); };
-  $("btnMgrAdd").onclick = () => openModelEditor(-1);
-  $("btnMgrImport").onclick = () => { if (mgrChIdx >= 0) openModelImport(mgrChIdx); };
-  $("modelMgrList").addEventListener("click", (e) => {
-    const editBtn = e.target.closest("[data-edit-model]");
-    if (editBtn) return openModelEditor(+editBtn.dataset.editModel);
-    const delLink = e.target.closest("[data-del-model]");
-    if (delLink) {
-      const ch = editCustomChannels[mgrChIdx];
-      const j = +delLink.dataset.delModel;
-      if (ch && ch.models && ch.models[j] !== undefined) {
-        ch.models.splice(j, 1);
-        renderModelManager();
-        renderCustomChList();
-      }
-      return;
-    }
+  // ---- 模型面板（R122：上游列表 + 手填合成一个 tab panel）----
+  $("btnPickClose").onclick = () => closeModelPick();
+  $("modelPickOverlay").onclick = (e) => { if (e.target === $("modelPickOverlay")) closeModelPick(); };
+  $("modelPickOverlay").addEventListener("click", (e) => {
+    const t = e.target.closest("[data-pick-tab]");
+    if (!t) return;
+    e.preventDefault();
+    // 点「手动添加 / 编辑」要带一张干净表单进来（否则会看到上一个模型的残留值）
+    if (t.dataset.pickTab === "manual") openModelEditor(-1);
+    else switchPickTab("api");
   });
-
-  // ---- 单个模型编辑弹窗（R82） ----
-  $("btnMeCancel").onclick = () => closeModelEditor();
+  $("btnImportAgain").onclick = () => loadUpstreamModels();
   $("btnMeSave").onclick = () => saveModelEditor();
-  $("modelEditorOverlay").onclick = (e) => { if (e.target === $("modelEditorOverlay")) closeModelEditor(); };
   $("meId").onkeydown = (e) => { if (e.key === "Enter") saveModelEditor(); };
+  // 行尾 ＋/− 与「更新能力」：列表整块重建，一律委托在容器上。
+  // 不用 label 包 input（旧版双切换 Bug 就这来的），按钮就是按钮。
+  $("importList").onclick = (e) => {
+    const tg = e.target.closest("[data-pick-toggle]");
+    if (tg) { togglePickModel(+tg.dataset.pickToggle); return; }
+    const capBtn = e.target.closest("[data-apply-cap]");
+    if (capBtn) applyImportedCap(+capBtn.dataset.applyCap);
+  };
+  $("importFilter").oninput = () => renderImportList();
+
+  // 眼睛图标（R122）：编辑渠道时也能看明文，与复制链路同样「点一下才取那一条」。
+  $("btnCeEye").onclick = () => toggleCeKeyEye();
 
   // 点击弹层空白处关闭
   $("settingsOverlay").onclick = (e) => { if (e.target === $("settingsOverlay")) closeSettings(); };
-
-  // ---- 模型导入弹层（R81） ----
-  $("btnImportCancel").onclick = () => closeModelImport();
-  $("btnImportConfirm").onclick = () => confirmModelImport();
-  $("modelImportOverlay").onclick = (e) => { if (e.target === $("modelImportOverlay")) closeModelImport(); };
-  $("importFilter").oninput = () => renderImportList();
-  // 全选/全不选：只同步「已渲染的 checkbox」的 checked，**不重建列表**。
-  // 重建会让用户手上/事件队列里的 DOM 节点变成孤儿——change 事件落到已废弃节点上，
-  // importCtx 收不到更新（实测：全不选后再手动勾选，models 里始终是 0）。
-  const syncChecks = () => {
-    document.querySelectorAll("#importList [data-import-pick]").forEach((cb) => {
-      const i = +cb.dataset.importPick;
-      if (importCtx.models[i]) cb.checked = importCtx.models[i].checked;
-    });
-  };
-  $("btnImportAll").onclick = () => {
-    for (const i of visibleImportIdx()) if (!importCtx.models[i].exists) importCtx.models[i].checked = true;
-    syncChecks();
-  };
-  $("btnImportNone").onclick = () => {
-    for (const i of visibleImportIdx()) importCtx.models[i].checked = false;
-    syncChecks();
-  };
-  // 用事件委托绑定在容器上（列表会整块重建，绑在元素上会随重建丢失）
-  $("importList").onchange = (e) => {
-    const cb = e.target.closest("[data-import-pick]");
-    if (!cb) return;
-    const i = +cb.dataset.importPick;
-    if (importCtx.models[i]) importCtx.models[i].checked = cb.checked;
-  };
   $("renameOverlay").onclick = (e) => { if (e.target === $("renameOverlay")) closeRename(); };
   $("helpOverlay").onclick = (e) => { if (e.target === $("helpOverlay")) closeHelp(); };
 

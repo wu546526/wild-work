@@ -555,6 +555,38 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 }
 .fees .full-id:hover { color: var(--primary); background: #e0e7ff; }
 
+/* 自定义渠道的「接入点 / api-key」行（R119）：费率页被当模型接入点总表用，
+   每个自定义渠道在自己的模型表前占一行，两段都可点复制。
+   key 常态只显脱敏串，明文由点下去那一刻另走接口取，不随费率批量下发。 */
+.fee-access {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  margin: 2px 0 8px; padding: 6px 10px;
+  background: #f8fafc; border: 1px solid var(--border); border-radius: 8px;
+}
+.fee-access-k { font-size: 11px; color: var(--muted); flex: none; }
+.fee-access-v {
+  font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--text);
+  background: var(--card); border: 1px solid var(--border); border-radius: 6px;
+  padding: 1px 7px; cursor: pointer; line-height: 1.6;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fee-access-v:hover { color: var(--primary); border-color: var(--primary); background: #e0e7ff; }
+/* 「显示全部模型」开关（R122）：沿用全局 .switch 形状，在这一行里缩小一号免得撑高 */
+.fee-all-wrap { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.fee-all-wrap .switch { width: 34px; height: 18px; flex: none; }
+.fee-all-wrap .slider:before { width: 12px; height: 12px; left: 3px; bottom: 3px; }
+.fee-all-wrap .switch input:checked + .slider:before { transform: translateX(16px); }
+.fee-all-box { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0 2px; padding: 8px 10px; background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; }
+.fee-all-item { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.fee-all-item code { font-family: ui-monospace, Consolas, monospace; }
+.fee-all-item.added { opacity: .75; }
+
+/* 能力来源徽标（R119）：上游声明 / 面板手填 / 未探测 三态。
+   复用于自定义模型列表、模型管理行、导入勾选行，颜色走项目设计令牌不在两处写死。 */
+.cap-api { color: var(--ok); font-weight: 600; }
+.cap-user { color: var(--warn); }
+.cap-unknown { color: var(--muted); border-bottom: 1px dotted var(--muted); cursor: help; }
+
 /* 配置说明 */
 .docs { font-size: 13px; }
 .docs p { margin-bottom: 8px; }
@@ -893,6 +925,9 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 .import-row { display: flex; align-items: center; gap: 8px; padding: 4px 4px; font-size: 12px; cursor: pointer; border-radius: 4px; }
 .import-row:hover { background: var(--bg, #f8fafc); }
 .import-name { flex: 1; min-width: 0; cursor: pointer; }
+/* R122：行尾改成 ＋/− 按钮，行不再可点（label 没包 input，点看无效） */
+.import-row .import-name { cursor: default; }
+.import-row.picked { background: #f0fdf4; }
 .import-row code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .import-row input[type="checkbox"] { flex-shrink: 0; }
 
@@ -1662,3 +1697,8 @@ select.input::-ms-expand, .select::-ms-expand { display: none; }
 @media (max-width: 640px) {
   .fb-foot-row .half2 { flex: 1 1 100%; }
 }
+
+/* 就地时间选择器（点「＋」展开；选完确定才写盘，取消/空白不发请求） */
+.time-editor { display: inline-flex; align-items: center; gap: 6px; }
+.time-editor[hidden] { display: none; }
+.time-pick { width: 116px; padding: 5px 8px; font-size: 13px; }
