@@ -8,6 +8,7 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Mirror upstream master to upstream-mirror branch
         env:
@@ -17,4 +18,4 @@ jobs:
           git clone --bare https://github.com/rockswang/wild-work.git up.git
           cd up.git
           git push --force "https://x-access-token:${MIRROR_PAT}@github.com/${GITHUB_REPOSITORY}.git" \
-            "+refs/heads/master:refs/heads/upstream-mirror" "+refs/tags/*:refs/tags/*"
+            "+refs/heads/master:refs/heads/upstream-mirror" "+refs/tags/*:refs/tags/upstream/*"
