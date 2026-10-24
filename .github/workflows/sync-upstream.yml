@@ -17,5 +17,5 @@ jobs:
           set -e
           git clone --bare https://github.com/rockswang/wild-work.git up.git
           cd up.git
-          git push --force "https://x-access-token:${MIRROR_PAT}@github.com/${GITHUB_REPOSITORY}.git" \
+          git push --force --prune "https://x-access-token:${MIRROR_PAT}@github.com/${GITHUB_REPOSITORY}.git" \
             "+refs/heads/master:refs/heads/upstream-mirror" "+refs/tags/*:refs/tags/upstream/*"
