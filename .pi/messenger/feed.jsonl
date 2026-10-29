@@ -1,15 +1,3 @@
-{"ts":"2026-10-18T23:00:28.946Z","type":"commit","agent":"RedOwl","preview":"docs: v2.9.1 升级验收 evidence（UI 截图 + 升级链路 + A 档不推决策）"}
-{"ts":"2026-10-18T23:00:56.497Z","type":"commit","agent":"RedOwl","preview":"docs: v2.9.1 升级验收 evidence（UI 截图+链路记录）+ evidence 目录入白名单"}
-{"ts":"2026-10-18T23:10:43.253Z","type":"edit","agent":"RedOwl","target":"/Users/wdl-ai/projects/wild-work/temp/patch-auditguard-v1130.py"}
-{"ts":"2026-10-18T23:14:23.590Z","type":"leave","agent":"RedOwl"}
-{"ts":"2026-10-21T01:56:50.607Z","type":"join","agent":"PureQuartz"}
-{"ts":"2026-10-21T01:56:57.190Z","type":"leave","agent":"PureQuartz"}
-{"ts":"2026-10-21T01:56:57.258Z","type":"join","agent":"JadeNova"}
-{"ts":"2026-10-21T02:01:45.124Z","type":"commit","agent":"JadeNova","preview":"auto: feed.jsonl 合并前落盘（pre-upgrade-20261021）"}
-{"ts":"2026-10-21T02:05:42.601Z","type":"edit","agent":"JadeNova","target":"AGENTS.md"}
-{"ts":"2026-10-21T02:06:20.648Z","type":"edit","agent":"JadeNova","target":".gitignore"}
-{"ts":"2026-10-21T02:08:33.517Z","type":"commit","agent":"JadeNova","preview":"merge: v2.9.3 升级合并——冲突裁定（AGENTS.md 保留本机精简版+R109/快照 20261021；决议项.md 取上游 R98-R108+本机 R97 改号 R109）"}
-{"ts":"2026-10-21T02:14:54.712Z","type":"commit","agent":"JadeNova","preview":"merge: v2.9.3 升级合并——冲突裁定（AGENTS.md 保留本机精简版+R109/快照 20261021；决议项.md 取上游 R98-R108+本机 R97 改号 R109）"}
 {"ts":"2026-10-21T02:15:48.629Z","type":"test","agent":"JadeNova","preview":"passed"}
 {"ts":"2026-10-21T02:16:27.717Z","type":"test","agent":"JadeNova","preview":"passed"}
 {"ts":"2026-10-21T02:18:54.729Z","type":"edit","agent":"JadeNova","target":"docs/evidence/upgrade-v2.9.3-20261021.md"}
@@ -57,3 +45,9 @@
 {"ts":"2026-10-29T04:05:27.940Z","type":"test","agent":"PureUnion","preview":"passed"}
 {"ts":"2026-10-29T04:06:25.464Z","type":"test","agent":"PureUnion","preview":"passed"}
 {"ts":"2026-10-29T04:08:34.272Z","type":"commit","agent":"PureUnion"}
+{"ts":"2026-10-29T04:23:37.492Z","type":"leave","agent":"PureUnion"}
+{"ts":"2026-10-29T04:47:25.018Z","type":"join","agent":"DarkOwl"}
+{"ts":"2026-10-29T04:49:20.462Z","type":"leave","agent":"DarkOwl"}
+{"ts":"2026-10-29T04:49:20.588Z","type":"join","agent":"GoldWolf"}
+{"ts":"2026-10-29T04:52:54.748Z","type":"edit","agent":"GoldWolf","target":"/Users/wdl-ai/projects/wild-work/auths/loomy-261013194815165114.json"}
+{"ts":"2026-10-29T04:52:54.768Z","type":"edit","agent":"GoldWolf","target":"/Users/wdl-ai/projects/wild-work/auths/loomy-261013195311080411.json"}
