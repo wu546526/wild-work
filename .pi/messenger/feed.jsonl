@@ -49,3 +49,11 @@
 {"ts":"2026-10-29T03:39:50.812Z","type":"join","agent":"EpicEagle"}
 {"ts":"2026-10-29T03:40:05.178Z","type":"leave","agent":"EpicEagle"}
 {"ts":"2026-10-29T03:40:05.320Z","type":"join","agent":"PureUnion"}
+{"ts":"2026-10-29T03:53:39.023Z","type":"commit","agent":"PureUnion","preview":"Merge upstream v2.10.0 (0b78e27): Comate 渠道/降级链别名/粘性阈值/Loomy 发码/ZCode+oczen, R125-R133 - 上游 R125-R133 保原号入库；本机 TraeWork 条目六度改号 R125→R134（编号补记升六段） - 文档冲突已解决: AGENTS.md(保留精简版+版本行/范围标记)、决议项.md(并集+改号, R1-R134 无重复) - 待验证: go build/vet/test + dist 重建"}
+{"ts":"2026-10-29T03:54:04.178Z","type":"commit","agent":"PureUnion"}
+{"ts":"2026-10-29T04:04:47.831Z","type":"commit","agent":"PureUnion","preview":"Merge upstream v2.10.0 (0b78e27): Comate 渠道/降级链别名/粘性阈值/Loomy 发码/ZCode+oczen, R125-R133 - 上游 R125-R133 保原号入库；本机 TraeWork 条目六度改号 R125→R134（编号补记升六段） - 文档冲突已解决: AGENTS.md(保留精简版+版本行/范围标记)、决议项.md(并集+改号, R1-R134 无重复) - 待验证: go build/vet/test + dist 重建"}
+{"ts":"2026-10-29T04:04:55.622Z","type":"commit","agent":"PureUnion"}
+{"ts":"2026-10-29T04:05:21.131Z","type":"commit","agent":"PureUnion","preview":"Merge upstream v2.10.0 (0b78e27): Comate 渠道/降级链别名/粘性阈值/Loomy 发码/ZCode+oczen, R125-R133 - 上游 R125-R133 保原号入库；本机 TraeWork 条目六度改号 R125→R134（编号补记升六段） - 文档冲突已解决: AGENTS.md(保留精简版+版本行/范围标记)、决议项.md(并集+改号, R1-R134 无重复) - 待验证: go build/vet/test + dist 重建"}
+{"ts":"2026-10-29T04:05:27.940Z","type":"test","agent":"PureUnion","preview":"passed"}
+{"ts":"2026-10-29T04:06:25.464Z","type":"test","agent":"PureUnion","preview":"passed"}
+{"ts":"2026-10-29T04:08:34.272Z","type":"commit","agent":"PureUnion"}
