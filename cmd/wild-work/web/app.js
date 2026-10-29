@@ -733,8 +733,8 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen", kilo: "Kilo", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", cline: "Cline", officeace: "OfficeAce" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen", kilo: "kilo", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", cline: "cline", officeace: "officeace" };
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", monkeycode: "MonkeyCode", raccoon: "小浣熊", loomy: "Loomy", oczen: "OpenCodeZen", kilo: "Kilo", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", cline: "Cline", officeace: "OfficeAce", comate: "WPS Comate" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", monkeycode: "monkeycode", raccoon: "raccoon", loomy: "loomy", oczen: "oczen", kilo: "kilo", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", cline: "cline", officeace: "officeace", comate: "comate" };
 const chLabel = (k) => CH_LABEL[k] || k;
 const chClass = (k) => CH_CLASS[k] || "custom";
 // ---------- 图表配色：与徽章同源，但保证同图任意两条线颜色可辨 ----------
@@ -833,7 +833,7 @@ function varyColor(hex, i) {
 // Loomy 同样已实现签到（宠物每日打工奖励，见 internal/loomy/checkin.go），故也在名单外。
 // 注意：Loomy 的奖励判据是「当日有效对话轮次」（上游算），未在官方客户端用过该账号时
 // 领取结果会是「未达档位」——那是如实状态，不是按钮坏了。
-const NO_EXPLICIT_CHECKIN = new Set(["workbuddyai", "qwenwork", "oczen", "kilo", "zcode", "gemini", "cline"]);
+const NO_EXPLICIT_CHECKIN = new Set(["workbuddyai", "qwenwork", "oczen", "kilo", "zcode", "gemini", "cline", "comate"]);
 const noExplicitCheckin = (g) => NO_EXPLICIT_CHECKIN.has(g) || isCustomGroup(g); // 自定义渠道无签到活动（R66）
 // isCustomGroup 该分组是否为用户自定义 OpenAI 兼容渠道（R66）。
 // 以 state.custom_channels（后端 /api/state 下发，保存即热更新）为准，勿在前端另维护一份。
@@ -853,7 +853,8 @@ const WEB_LOGIN_CHANNELS = new Set(["raccoon", "loomy"]);
 const hasWebLogin = (ch) => WEB_LOGIN_CHANNELS.has(ch);
 // 粘贴凭据型渠道：没有浏览器登录编排，凭据由用户从官方站点自行创建后粘贴进来。
 // Cline：app.cline.bot → 注册账号 → Account / API Keys 建 sk_ Key（见 internal/cline）。
-const PASTE_KEY_CHANNELS = new Set(["cline"]);
+// Comate：WPS 账号 → 浏览器登录 www.wps.cn → 复制 Cookie 里的 wps_sid（见 internal/comate）。
+const PASTE_KEY_CHANNELS = new Set(["cline", "comate"]);
 const isPasteKey = (ch) => PASTE_KEY_CHANNELS.has(ch);
 // 无手动签到渠道的状态文案：每个在 NO_EXPLICIT_CHECKIN 里的渠道都要有一条
 // （漏写就落兜底的「无签到」，把「每日积分自动发放」说成「不支持」）。
@@ -865,12 +866,25 @@ const NO_CHECKIN_TAG = {
   zcode: "不支持",
   gemini: "不支持",
   cline: "无签到",
+  comate: "无签到",
 };
 const noCheckinText = (g) => NO_CHECKIN_TAG[g] || "无签到";
 // 无积分概念的渠道（匿名通道）：积分区域显示「不适用」，并隐藏刷新积分/明细入口。
-// 内建名单只有 oczen/kilo/cline；自定义渠道（R66）同样无积分，但渠道名是用户配置的、
+// 内建名单只有 oczen/kilo/cline/comate；自定义渠道（R66）同样无积分，但渠道名是用户配置的、
 // 运行期可增删，故运行时以后端下发的 custom_channels 动态判定（isCustomGroup）。
-const NO_CREDITS_BUILTIN = new Set(["oczen", "kilo", "cline"]);
+const NO_CREDITS_BUILTIN = new Set(["oczen", "kilo", "cline", "comate"]);
+// 虚拟账号渠道：没有账号概念（oczen 匿名通道 / kilo 免费池），卡片只留 🔒 静态指示，
+// 不可停用/删除/改名（后端 RemoveAccount/DisableAccount 也硬拒）。
+// 与 NO_CREDITS_BUILTIN 是**两个维度**：cline/comate 属「无积分但可删可停」，
+// 故不得用「无积分」推导「固定账号」（R130 修正）。
+const VIRTUAL_ACCOUNTS = new Set(["oczen", "kilo"]);
+// isVirtualAcct 「默认收起」（R103）的判据：只看是否虚拟账号，不看 credits_na。
+// 两者正交——credits_na 表达「上游没有余额接口」，虚拟账号表达「账号不是用户添加的」，
+// 而收起只该压掉后者（用户没有添加动作、永远存在的匿名通道）。
+// 曾拿 credits_na 当收起判据，结果用户粘完 wps_sid / cline key 后卡片带 hidden，
+// 表现为「账号没刷出来」（comate、cline、自定义渠道全中招）。
+const isVirtualAcct = (a) => VIRTUAL_ACCOUNTS.has(String((a && a.group) || "workbuddy"));
+const isVirtualCh = (g) => VIRTUAL_ACCOUNTS.has(String(g || "workbuddy"));
 // 支持跳转登录编排的渠道：登录态失效时卡片显示 ⟳ 重新登录入口（#134）。
 // officeace 一并纳入（2026-10-17）：它除了「登录态失效」，还有「缺 refresh_token」
 // 这种**不能自愈**的形态（客户端导入只拿得到不过期的网关 Basic），此时同样只能重新登录
@@ -926,7 +940,7 @@ function creditsText(a) {
 // 保持「账号卡片 → 汇总条 → 费率 tab」三处看到同一个渠道顺序。
 // ⚠️ 新增渠道必须同步此表：漏项会被 renderSummary 按字母序垫到最末
 //   （ui-static-check 有覆盖度断言）。qoder 已下线，仅为存量账号兜底留位。
-const CH_SUMMARY_ORDER = ["oczen", "kilo", "workbuddy", "workbuddyai", "qodercn", "qodercom", "traework", "traecode", "qwenwork", "glm", "cline", "monkeycode", "raccoon", "loomy", "minimax", "lobsterai", "zcode", "gemini", "codearts", "officeace", "qoder"];
+const CH_SUMMARY_ORDER = ["oczen", "kilo", "workbuddy", "workbuddyai", "qodercn", "qodercom", "traework", "traecode", "qwenwork", "glm", "cline", "comate", "monkeycode", "raccoon", "loomy", "minimax", "lobsterai", "zcode", "gemini", "codearts", "officeace", "qoder"];
 
 // renderSummary 渠道积分汇总条：每渠道一行「可用总积分 / 临期」，末尾合计。
 // 数据全部来自 state.accounts（pool 实时值），与账号卡片同源；
@@ -956,12 +970,14 @@ function renderSummary() {
   // 已知渠道按固定顺序，未知渠道（新增时）按字母序垫后，保证不丢行
   let chs = CH_SUMMARY_ORDER.filter((k) => byCh[k])
     .concat(Object.keys(byCh).filter((k) => !CH_SUMMARY_ORDER.includes(k)).sort());
-  // 「不适用」渠道（无积分概念：oczen/kilo/cline/自定义渠道）默认不进汇总条：
-  // 它们的 chip 只有一句「不适用」，既不反映余额也不参与合计，纯噪声。
-  // 收起时改由末尾一枚开关 chip 汇总提示（点它原地展开），账号卡片同步收起。
-  const naChs = chs.filter((k) => byCh[k].na);
+  // 「不适用」的虚拟渠道（oczen/kilo）默认不进汇总条：它们的 chip 只有一句「不适用」，
+  // 既不反映余额也不参与合计，纯噪声。收起时改由末尾一枚开关 chip 汇总提示（点它原地展开），
+  // 账号卡片同步收起。判据是「虚拟渠道」而不是「无积分」：cline/comate/自定义渠道虽然也
+  // 无积分，但 chip 上的「N号」是用户亲手添加的账号，属于有效信息，不该默认消失
+  // （否则用户粘完凭据只看得到一枚「不适用」开关，等于没刷出账号）。
+  const naChs = chs.filter((k) => isVirtualCh(k));
   const naAccts = naChs.reduce((n, k) => n + byCh[k].n, 0);
-  if (!showNoCredit) chs = chs.filter((k) => !byCh[k].na);
+  if (!showNoCredit) chs = chs.filter((k) => !isVirtualCh(k));
 
   let total = 0, totalExp = 0, staleChs = 0;
   let html = `<span class="cs-title">积分汇总</span>`;
@@ -1000,12 +1016,13 @@ function renderSummary() {
       + `<span class="cs-n">全部</span></span>`;
   }
   // 「不适用」开关：默认收起（只留这一枚），展开后上面会重新出现这些渠道的 chip。
+  // 只覆盖虚拟渠道（oczen/kilo）：用户添加的无积分渠道（cline/comate/自定义）chip 常驻。
   // 入口刻意放在被隐藏 chip 的原位，不额外占工具栏一格（R103）。
   if (naChs.length) {
     const names = naChs.map(chLabel).join("、");
     const naTitle = showNoCredit
       ? `收起「不适用」渠道（${names}）及其账号卡片`
-      : `展开「不适用」渠道（${names}）：这些渠道无积分概念，余额恒为「不适用」`;
+      : `展开「不适用」渠道（${names}）：这些是工具自带的匿名通道，无账号可添加，余额恒为「不适用」`;
     html += `<span class="cs-chip clickable cs-na${showNoCredit ? " on" : ""}" data-na-toggle="1"`
       + ` role="button" tabindex="0" title="${esc(naTitle)}">`
       + `<span class="cs-n">不适用</span><span class="cs-num">${naAccts}号</span>`
@@ -1036,16 +1053,17 @@ function persistShowNoCredit() {
 }
 // isNoCreditAcct 该账号是否「无积分概念」：以后端下发的 credits_na 为准（与汇总条同口径，
 // 含 R66 的自定义渠道动态判定），不在前端另维护一份渠道名单。
+// ⚠️ 它只决定「积分区显示不适用 + 隐藏刷新积分入口」，**不决定**是否默认收起（见 isVirtualAcct）。
 const isNoCreditAcct = (a) => Boolean(a && a.credits_na);
 
 // toggleNoCredit 展开/收起「不适用」渠道与账号卡片。
 function toggleNoCredit() {
   showNoCredit = !showNoCredit;
   persistShowNoCredit();
-  // 收起时若正筛选着某个「不适用」渠道，必须先清筛选：否则筛选态指向已隐藏的渠道，
+  // 收起时若正筛选着某个被收起的虚拟渠道，必须先清筛选：否则筛选态指向已隐藏的渠道，
   // 网格一片空白，而用来取消筛选的「全部」chip 也随汇总条一起消失了。
   if (!showNoCredit && acctFilter
-      && (state.accounts || []).some((a) => isNoCreditAcct(a) && (a.group || "workbuddy") === acctFilter)) {
+      && (state.accounts || []).some((a) => isVirtualAcct(a) && (a.group || "workbuddy") === acctFilter)) {
     acctFilter = null;
   }
   // 重渲染账号卡片而不只改 class：hidden 的直接来源是 renderAccounts 里的 naHiddenClass，
@@ -1081,7 +1099,7 @@ function applyAcctFilter() {
     const hide = total > 0 && shown === 0 && naTotal > 0;
     tip.classList.toggle("hidden", !hide);
     if (hide) {
-      tip.textContent = `已收起 ${naTotal} 个「不适用」账号（无积分概念的渠道）· 点汇总条末尾的「不适用」展开`;
+      tip.textContent = `已收起 ${naTotal} 个虚拟账号（oczen/kilo 匿名通道）· 点汇总条末尾的「不适用」展开`;
     }
   }
 }
@@ -1148,17 +1166,22 @@ function renderAccounts() {
       ? `<span class="icon-op off" title="${esc(noCheckinTitle)}" onclick="return false">✓</span>`
       : `<span class="icon-op" title="签到" onclick="checkin('${a.uid}')">✓</span>`;
 
-    // 无积分账号分两类，处理不同：
-    // - oczen/cline（固定账号）：只保留「不可操作」的静态指示，
+    // 无积分账号分三类，处理不同：
+    // - oczen/kilo（虚拟账号）：根本没有账号概念，只保留「不可操作」的静态指示，
     //   不给刷新积分/停用/删除入口——后端也会硬拒，避免用户白点一次。
-    // - 自定义渠道（R66）：无积分/无签到，但账号可在设置里停用/删除，
-    //   故保留停用/删除/改名入口，只去掉签到/刷新积分两个无意义按钮。
+    // - cline/comate（真实账号但查不到积分）：账号可停用/删除/改名，只去掉
+    //   签到/刷新积分两个无意义按钮（comate 一份 wps_sid = 一个 WPS 账号，粘错就得能删）。
+    // - 自定义渠道（R66）：无积分/无签到，但账号可在设置里停用/删除，同上。
     // 判定优先用后端下发的 credits_na（单一真相），前端名单只作旧载荷的兜底。
     const noCredits = isNoCreditAcct(a) || hasNoCredits(a.group);
-    const fixedAcct = noCredits && !isCustomGroup(a.group);
+    // 「固定账号」只对**没有账号概念**的虚拟条目成立：
+    // 旧实现用 `noCredits && !isCustomGroup(...)`，把 cline/comate 这类「有真实账号但查不到积分」
+    // 的渠道也当成固定账号 ⇒ 卡片只剩 🔒，无法删除/停用/改名，而 comate 是真多账号池
+    // （后端 RemoveAccount/DisableAccount 只硬拒 Oczen/Kilo）⇒ 粘错 sid 就永久卡住（2026-10-28 修正）。
+    const fixedAcct = VIRTUAL_ACCOUNTS.has(a.group);
     // 默认收起的「不适用」卡片：渲染时就带上 hidden（而不是等 applyAcctFilter），
     // 首帧不会先闪一排「不适用」再消失；applyAcctFilter 后续负责保持同步。
-    const naHiddenClass = (!showNoCredit && isNoCreditAcct(a)) ? " hidden" : "";
+    const naHiddenClass = (!showNoCredit && isVirtualAcct(a)) ? " hidden" : "";
     // 问号图标：hover 展示 oczen 通道说明（免费反代范围/私有 Key/代理三项）。
     // 放在锁头左侧；用独立的 help 样式（正常亮度 + help 光标），不可点击但 tooltip 可用。
     // title 内换行用 &#10;（HTML 属性实体），字面 \n 会被部分浏览器吞掉导致无 tooltip。
@@ -1207,7 +1230,7 @@ function renderAccounts() {
       : `<span class="acct-name editable" title="点击修改显示名" onclick="openRename('${a.uid}','${esc(a.nickname || shortUid(a.uid)).replace(/'/g, "&#39;")}')">${esc(a.nickname || shortUid(a.uid))}</span>`;
 
     return `
-    <div class="acct-card${disabledClass}${coolingClass}${naHiddenClass}" data-group="${esc(a.group || "workbuddy")}" data-na="${isNoCreditAcct(a) ? 1 : 0}">
+    <div class="acct-card${disabledClass}${coolingClass}${naHiddenClass}" data-group="${esc(a.group || "workbuddy")}" data-na="${isVirtualAcct(a) ? 1 : 0}">
       <div class="acct-top">
         <div>
           ${chBadge(a.group)}
@@ -1863,6 +1886,12 @@ function promptLogin(channel) {
   // Cline 的凭据是官方 API Key，创建动作发生在 app.cline.bot 网页里，本工具无法代劳，
   // 所以这里没有轮询/回调，只有一次「验证 + 落盘」（后端只调 /api-keys，零 token 消耗）。
   if (isPasteKey(channel)) {
+    if (channel === "comate") {
+      // Comate 有 CDP 自动登录（拉浏览器 → 登录 → 捕获 wps_sid），默认走这条；
+      // 弹层里仍保留手工粘贴入口，供无桌面环境（NAS）或自动失败时兜底。
+      openComateDialog();
+      return;
+    }
     $("clineKeyInput").value = "";
     $("clineErr").textContent = "";
     $("clineWarn").classList.add("hidden");
@@ -2193,6 +2222,157 @@ function cancelGLMLogin() {
   $("glmOverlay").classList.add("hidden");
 }
 
+// ---------- WPS Comate 登录（自动捕获 Cookie，手工粘贴为兜底） ----------
+// 扫码登录：二维码由**服务端**向 qr.wps.cn 申请，面板就地显示；手机 WPS 扫码确认后，
+// 服务端自己用 authcode 换 session Cookie 并落盘。全程不需要桌面/浏览器。
+//
+// 这是对「CDP 拉浏览器」方案的环境无关替换：CDP 只能拉起运行 wild-work 那台机器的
+// 浏览器（NAS 无桌面就永远弹不出来），而用户自己浏览器里的 wps_sid 受同源策略保护读不到。
+let comatePoll = null;
+
+// 打开 Comate 添加弹层：直接申请二维码（少点一次按钮）。
+function openComateDialog() {
+  $("comateErr").textContent = "";
+  $("comateManual").classList.add("hidden");
+  $("comateSidInput").value = "";
+  $("comateQrImg").classList.add("hidden");
+  $("comateQrEmpty").classList.remove("hidden");
+  $("comateQrStatus").textContent = "正在申请二维码…";
+  $("comateOverlay").classList.remove("hidden");
+  loadComateBrowserInfo();
+  startComateQr();
+}
+
+// loadComateBrowserInfo 问后端「本机浏览器登录」这条路是否可用。
+// 没配 login.comate_browser_cdp ⇒ 整块隐藏（配都不配就摆按钮，点了只会报错）；
+// 配了但端口不通 ⇒ 仍显示，但把原因写在 hint 里（最常见是浏览器没带
+// --remote-debugging-port 启动，静默隐藏会让人以为功能不存在）。
+async function loadComateBrowserInfo() {
+  const box = $("comateBrowser");
+  box.classList.add("hidden");
+  try {
+    const info = await api("/api/login/comate_browser_info");
+    if (!info || !info.configured) return;
+    box.classList.remove("hidden");
+    $("comateBrowserHint").textContent = info.available
+      ? `已连接到本机浏览器（${info.endpoint}）`
+      : `未连接到 ${info.endpoint}：${info.hint || "浏览器没有开启调试端口"}`;
+    $("btnComateBrowserStart").disabled = !info.available;
+  } catch (e) { /* 探测失败按未配置处理 */ }
+}
+
+// startComateBrowser 接管本机浏览器：后端开标签页到 WPS 登录页，这里轮询 Cookie 结果。
+function startComateBrowser() {
+  stopComatePoll();
+  $("comateErr").textContent = "";
+  $("comateBrowserStatus").textContent = "正在连接浏览器并打开登录页…";
+  api("/api/login/comate_browser", {})
+    .then((st) => {
+      renderComateBrowser(st);
+      startComatePoll("/api/login/comate_browser_status");
+    })
+    .catch((e) => {
+      $("comateBrowserStatus").textContent = "";
+      $("comateErr").textContent = (e.message || "连接浏览器失败") + "（可展开下方手工方式）";
+      $("comateManual").classList.remove("hidden");
+    });
+}
+
+function renderComateBrowser(st) {
+  if (!st) return;
+  if (st.state === "success") {
+    $("comateBrowserStatus").textContent = `✅ 已添加账号：${st.nickname || st.uid}`;
+  } else {
+    $("comateBrowserStatus").textContent = st.hint || "请在浏览器里完成登录…";
+  }
+}
+
+// startComateQr 申请（或重新申请）一张二维码并开始轮询扫码状态。
+function startComateQr() {
+  stopComatePoll();
+  $("comateErr").textContent = "";
+  $("comateQrStatus").textContent = "正在申请二维码…";
+  $("comateQrImg").classList.add("hidden");
+  $("comateQrEmpty").classList.remove("hidden");
+  api("/api/login/comate_qr", {})
+    .then((st) => {
+      renderComateQr(st);
+      startComatePoll();
+    })
+    .catch((e) => {
+      // 申请不到二维码（网络不通/上游变更）→ 直接把人引到手工方式
+      $("comateQrStatus").textContent = "";
+      $("comateQrEmpty").textContent = "二维码申请失败";
+      $("comateErr").textContent = (e.message || "申请二维码失败") + "（可展开下方手工方式）";
+      $("comateManual").classList.remove("hidden");
+    });
+}
+
+// renderComateQr 把后端状态画到弹层上（二维码图片、扫码进度）。
+function renderComateQr(st) {
+  if (!st) return;
+  if (st.qr) {
+    const img = $("comateQrImg");
+    // 上游每次换新二维码都是一个新地址，直接按值比较即可判断是否要重载。
+    if (img.getAttribute("src") !== st.qr) img.setAttribute("src", st.qr);
+    img.classList.remove("hidden");
+    $("comateQrEmpty").classList.add("hidden");
+  }
+  if (st.state === "scanned") {
+    $("comateQrStatus").textContent = st.hint || "已扫码，请在手机 WPS 上确认登录";
+  } else if (st.state === "pending") {
+    $("comateQrStatus").textContent = "用手机 WPS Office「扫一扫」扫描二维码";
+  }
+}
+
+let comatePollPath = "/api/login/comate_qr_status";
+
+function startComatePoll(path) {
+  stopComatePoll();
+  comatePollPath = path || "/api/login/comate_qr_status";
+  comatePoll = setInterval(async () => {
+    try {
+      const st = await api(comatePollPath);
+      if (comatePollPath === "/api/login/comate_qr_status") renderComateQr(st);
+      else renderComateBrowser(st);
+      if (st.state === "success") {
+        stopComatePoll();
+        if (comatePollPath === "/api/login/comate_qr_status") {
+          $("comateQrStatus").textContent = `✅ 已添加账号：${st.nickname || st.uid}`;
+        } else {
+          $("comateBrowserStatus").textContent = `✅ 已添加账号：${st.nickname || st.uid}`;
+        }
+        // toast 是单槽位（后一条覆盖前一条），故告警与成功文案合并成一条：
+        // 同账号告警更重要（用户可能白加了），放前面。
+        toast(st.warning ? `${st.warning} —— ${st.nickname || st.uid} 已添加` : "WPS Comate 账号已添加");
+        await loadState();
+        refreshFees();
+        setTimeout(() => $("comateOverlay").classList.add("hidden"), 1200);
+      } else if (st.state === "failed") {
+        stopComatePoll();
+        $("comateQrStatus").textContent = "";
+        $("comateBrowserStatus").textContent = "";
+        $("comateErr").textContent = (st.error || "登录失败") + "（可展开下方手工方式）";
+        $("comateManual").classList.remove("hidden");
+      } else if (st.state === "cancelled" || st.state === "idle") {
+        stopComatePoll();
+      }
+    } catch (e) { /* 忽略瞬时错误 */ }
+  }, 1500);
+}
+
+function stopComatePoll() {
+  if (comatePoll) { clearInterval(comatePoll); comatePoll = null; }
+}
+
+function cancelComateLogin() {
+  stopComatePoll();
+  // 没有进行中的会话时后端会回 400，属正常情况，静默即可。
+  api("/api/login/comate_qr_cancel", {}).catch(() => {});
+  api("/api/login/comate_browser_cancel", {}).catch(() => {});
+  $("comateOverlay").classList.add("hidden");
+}
+
 // submitClineKey 提交用户粘贴的 Cline 官方 API Key。
 // 后端只做「GET /api/v1/api-keys 验证 + 落盘」，零 token 消耗；
 // 返回的 warning 非空表示「这把 Key 与已有账号同属一个 Cline 账号」——
@@ -2213,6 +2393,31 @@ async function submitClineKey() {
     refreshFees();
   } catch (e) {
     $("clineErr").textContent = e.message || "验证失败";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// submitComateSID 提交用户粘贴的 wps_sid Cookie。
+// 后端只做「GET /models 验证 + 落盘」，零积分消耗；
+// 返回的 warning 非空表示「这份 wps_sid 与已有账号相同」——
+// 积分按 WPS 账号计，同账号重复粘贴不扩额度，必须显式告知。
+async function submitComateSID() {
+  const sid = ($("comateSidInput").value || "").trim();
+  if (!sid) { $("comateErr").textContent = "请粘贴 wps_sid Cookie"; return; }
+  const btn = $("btnComateSubmit");
+  btn.disabled = true;
+  $("comateErr").textContent = "验证中…";
+  try {
+    const r = await api("/api/login/comate_sid", { sid });
+    $("comateOverlay").classList.add("hidden");
+    $("comateSidInput").value = "";
+    if (r && r.warning) toast(r.warning);
+    toast("WPS Comate 账号已添加");
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("comateErr").textContent = e.message || "验证失败";
   } finally {
     btn.disabled = false;
   }
@@ -2358,10 +2563,12 @@ function renderFbList() {
     return `<div class="fb-rule-card">
       <div class="fb-rule-head">
         <span class="fb-rule-badge">规则 ${i + 1}</span>
+        <input class="input fb-name-edit" data-name-idx="${i}" value="${esc(r.name || "")}" spellcheck="false" maxlength="64" title="别名（可选）：主力模型的另一个名字，客户端请求它等同于请求主力模型。大小写敏感，不能含 / 、空白、逗号、*" placeholder="别名（可选，如 fast）">
         <span class="pk-wrap fb-from-wrap"><input class="input fb-from-edit" data-edit-idx="${i}" value="${esc(r.from)}" spellcheck="false" title="主力模型ID（channel/model，可编辑；失焦或回车确认，点「保存降级链」生效）" placeholder="主力模型ID（channel/model）"></span>
         <button class="icon-btn" data-del-rule="${i}" title="删除整条规则">🗑</button>
       </div>
       <div class="fb-rule-body">
+        ${r.name ? `<div class="fb-alias-chip"><span class="fb-alias-txt">别名 <code>${esc(r.name)}</code> · 客户端可直接请求</span><button class="icon-btn fb-alias-copy" data-copy-alias="${i}" title="复制别名到剪贴板">复制</button></div>` : ""}
         <div class="fb-chips">${tos || `<span class="hint">（无备胎）</span>`}</div>
         <div class="row" style="margin-top:2px">
           <span class="pk-wrap grow"><input class="input fb-to-add" data-add-idx="${i}" spellcheck="false" placeholder="＋ 备胎模型ID（模糊搜索 / 回车添加 / 逗号分隔多个）"></span>
@@ -2374,6 +2581,7 @@ function renderFbList() {
   $("fbErr").textContent = "";
   attachFbPickers();
   updateFbDirty();
+  updateFbAliasWarn();
 }
 
 // parseModelList 解析备胎输入：逗号/空格/换行分隔多个 channel/model，本地形态校验。
@@ -2414,11 +2622,50 @@ function attachFbPickers() {
   }
 }
 
+// fbAliasValidate 别名即时校验（前端只为即时反馈，后端 SetModelFallback 才是唯一真相）。
+// 返回 [硬错误文案, 软警告文案]：硬错误阻止保存；软警告（与真实模型裸名重合）只提示。
+// 规则与后端同源（config.ValidAliasName）：不含 / 、空白、逗号、*；大小写敏感。
+function fbAliasValidate() {
+  const names = {};
+  const mapKeys = Object.keys((state.compat && state.compat.model_map) || {});
+  const channels = new Set(((state.compat && state.compat.channels) || []).concat(Array.from(RESERVED_CHANNEL_NAMES)));
+  const bareNames = new Set(collectAllModels().map((x) => x.short));
+  const warns = [];
+  for (let i = 0; i < fbRules.length; i++) {
+    const nm = String(fbRules[i].name || "").trim();
+    if (!nm) continue;
+    const where = `规则 ${i + 1} 的别名 ${nm}`;
+    if (nm.includes("/")) return [`${where} 不能含 /（别名是裸名，不是 channel/model 形式）`, ""];
+    if (/[\s,*，　]/.test(nm)) return [`${where} 不能含空白、逗号或 *`, ""];
+    if (names[nm]) return [`${where} 与${names[nm]}重名（别名不可重复，大小写敏感：Fast ≠ fast）`, ""];
+    names[nm] = `规则 ${i + 1} `;
+    if (mapKeys.includes(nm)) return [`${where} 与 compat.model_map 的键重名（别名优先，但同名会造出「有时走映射、有时走别名」的幽灵行为）`, ""];
+    if (channels.has(nm)) return [`${where} 与渠道名重名（会搅乱前缀解析）`, ""];
+    if (bareNames.has(nm)) warns.push(`别名 ${nm} 与某个真实模型的裸名重合：运行时按别名走（别名优先于 model_map / default_channel）`);
+  }
+  return ["", warns.join("；")];
+}
+
+// updateFbAliasWarn 把软警告渲染到黄字提示行（不阻止保存）。
+function updateFbAliasWarn() {
+  const el = $("fbAliasWarn");
+  if (!el) return;
+  const [, warn] = fbAliasValidate();
+  el.textContent = warn ? "⚠ " + warn : "";
+  el.style.display = warn ? "" : "none";
+}
+
 async function saveModelFallback() {
   try {
     fbSanitize(); // 落盘前互斥兜底（正常路径 renderFbList 已清洗过，防御未来路径）
-    await api("/api/config/model_fallback", { rules: fbRules });
-    toast("降级链已保存（热生效）");
+    const [hardErr] = fbAliasValidate();
+    if (hardErr) { $("fbErr").textContent = hardErr; return; } // 前端即时反馈（后端仍独立判定）
+    const resp = await api("/api/config/model_fallback", { rules: fbRules });
+    // 后端软警告（如别名与真实裸名重合）如实透出，不阻止保存
+    const warns = (resp && resp.warnings) || [];
+    toast(warns.length ? "降级链已保存（热生效），有 " + warns.length + " 条提示" : "降级链已保存（热生效）");
+    if (warns.length) $("fbAliasWarn").textContent = "⚠ " + warns.join("；");
+    if (warns.length) $("fbAliasWarn").style.display = "";
     $("fbErr").textContent = "";
     state.model_fallback = JSON.parse(JSON.stringify(fbRules)); // 即时同步服务端态基准，提示随之熄灭
     updateFbDirty();
@@ -2434,7 +2681,7 @@ async function saveModelFallback() {
 const RESERVED_CHANNEL_NAMES = new Set([
   "workbuddy", "workbuddyai", "traework", "traecode", "qoder", "qodercn", "qodercom",
   "qwenwork", "monkeycode", "raccoon", "loomy", "oczen", "kilo", "minimax", "lobsterai",
-  "zcode", "gemini", "codearts", "glm", "cline", "officeace",
+  "zcode", "gemini", "codearts", "glm", "cline", "officeace", "comate",
   "cline-free", // ModelNamespaces：上游 ID 自带命名空间，自定义渠道不得占用
 ]);
 let editCustomChannels = [];
@@ -3426,6 +3673,12 @@ function bind() {
   $("btnAddCline").onclick = () => promptLogin("cline");
   $("btnClineSubmit").onclick = submitClineKey;
   $("btnClineCancel").onclick = () => $("clineOverlay").classList.add("hidden");
+  $("btnAddComate").onclick = () => openComateDialog();
+  $("btnComateQrStart").onclick = () => startComateQr();
+  $("btnComateBrowserStart").onclick = () => startComateBrowser();
+  $("btnComateSubmit").onclick = submitComateSID;
+  $("btnComateCancel").onclick = cancelComateLogin;
+  $("btnComateToggleManual").onclick = () => $("comateManual").classList.toggle("hidden");
   $("btnAddOfficeAce").onclick = () => promptLogin("officeace");
   $("btnAddMiniMax").onclick = () => promptLogin("minimax");
   $("btnAddLobsterAI").onclick = () => promptLogin("lobsterai");
@@ -3526,12 +3779,18 @@ function bind() {
     const kept = tos.filter((t) => !fsx[t]);
     if (kept.length === 0) { $("fbErr").textContent = "备胎均与主力模型互斥（含新主力自身），请更换备胎"; return; }
     if (kept.length < tos.length) toast(`已剔除 ${tos.length - kept.length} 个与主力模型互斥的备胎`);
-    fbRules.push({ from, to: kept });
+    fbRules.push({ from, to: kept, name: "" });
     $("fbFromInput").value = ""; $("fbToInput").value = "";
     renderFbList(); // 内部先 fbSanitize：互斥兜底（预过滤后此处不再剔除）
   };
   $("btnFbSave").onclick = saveModelFallback;
   $("fbList").addEventListener("click", async (e) => {
+    const copyAlias = e.target.closest("[data-copy-alias]");
+    if (copyAlias) {
+      const r = fbRules[+copyAlias.dataset.copyAlias];
+      if (r && r.name) copyText(r.name, "别名");
+      return;
+    }
     const addBtn = e.target.closest("[data-add-to]");
     if (addBtn) {
       const i = +addBtn.dataset.addTo;
@@ -3581,6 +3840,21 @@ function bind() {
     if (fbRules.some((r, k) => k !== i && r.from === from)) { $("fbErr").textContent = `主模型 ${from} 已有规则（每个主模型只允许一条）`; e.target.value = cur; return; }
     fbRules[i].from = from;
     fbRules[i].to = fbRules[i].to.filter((t) => t !== from);
+    renderFbList();
+  });
+  // 行内别名编辑：change（失焦/回车）提交——非法则回滚输入框并报错，合法写回编辑态。
+  // 校验口径与后端同源；重名/与 model_map 或渠道名冲突等硬拒只在保存时由后端点名。
+  $("fbList").addEventListener("change", (e) => {
+    if (!e.target.classList.contains("fb-name-edit")) return;
+    const i = +e.target.dataset.nameIdx;
+    const nm = String(e.target.value || "").trim();
+    if (!nm) { fbRules[i].name = ""; renderFbList(); return; }
+    if (nm.includes("/") || /[\s,*，　]/.test(nm)) {
+      $("fbErr").textContent = `别名 ${nm} 不能含 / 、空白、逗号或 *（大小写敏感：Fast ≠ fast）`;
+      e.target.value = fbRules[i].name || "";
+      return;
+    }
+    fbRules[i].name = nm;
     renderFbList();
   });
   // 备胎 chip 拖拽排序（委托在 #fbList；仅同规则内拖动）。drop 后就地 splice fbRules[i].to
@@ -4316,7 +4590,7 @@ function renderPlatformTable(s) {
       `<span class="st-plat-accts">${fmtCredits(r.accounts)}</span>` +
       stPlatNum("st-plat-credits", r.credits, "分") +
       stPlatNum("st-plat-in", r.credit_in) +
-      stPlatNum("st-plat-out", r.credit_used) +
+      stPlatOut(r) +
       stPlatNum("st-plat-expd", r.credit_expired) +
       stPlatTok(r.tokens) +
       stPlatNum("st-plat-exp", r.expire_today, "分") +
@@ -4388,6 +4662,22 @@ function stPlatNum(cls, amount, suffix) {
   amount = Number(amount) || 0;
   if (amount <= 0) return `<span class="${cls} st-plat-zero">—</span>`;
   return `<span class="${cls}">${fmtCredits(amount)}${suffix || ""}</span>`;
+}
+// 今日消耗单元格：以差值净消耗（credit_used）为主；逐请求精确积分（credit_exact）
+// 是**并列的第二口径**，不是修正值。comate 这类「无余额端点」的渠道差值恒 0，
+// 若只画差值整列恒「—」，用户会以为没用过（R130）。
+// 两口径同时有值时并列展示（`120 (精 3.5)`），与合计行同一写法。
+function stPlatOut(r) {
+  const used = Number(r.credit_used) || 0;
+  const exact = Number(r.credit_exact) || 0;
+  if (used <= 0 && exact <= 0) return `<span class="st-plat-out st-plat-zero">—</span>`;
+  if (exact > 0 && used <= 0) {
+    return `<span class="st-plat-out" title="该渠道无余额端点：只能按每次回答的 usage.credits 逐请求累计（精确口径）">${fmtCreditS(exact)} <span class="st-plat-sub">(精)</span></span>`;
+  }
+  if (exact > 0) {
+    return `<span class="st-plat-out" title="差值净消耗 ${fmtCredits(used)}；逐请求精确 ${fmtCreditS(exact)}">${fmtCredits(used)} <span class="st-plat-sub">(精 ${fmtCreditS(exact)})</span></span>`;
+  }
+  return `<span class="st-plat-out">${fmtCredits(used)}</span>`;
 }
 // Token 单元格：单位走 万/亿，0 同样置灰
 function stPlatTok(amount) {

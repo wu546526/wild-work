@@ -43,13 +43,33 @@ const FAKE_STATE = {
       last_checkin_at: "2026-10-02 09:00",
       last_checkin_ok: true,
     },
-    // 「不适用」账号（场景 1.7）：无积分概念的渠道（oczen/kilo/cline/自定义）。
-    // 两张卡只靠后端下发的 credits_na 区分 —— 这是「默认收起」的唯一判据，
-    // 前端不再另维护渠道名单（否则新增自定义渠道时会被漏收起）。
+    // 虚拟账号（场景 1.7）：oczen/kilo 这类「没有账号概念」的通道，账号不是用户添加的，
+    // 卡片上一串「不适用」纯噪声，故默认收起。**收起判据是「虚拟账号」而不是 credits_na**：
+    // credits_na 只表达「上游没有余额接口」，与「该不该收起」正交 —— 用户亲手粘凭据
+    // 加进来的 cline/comate/自定义渠道账号同样 credits_na，但必须立即可见
+    // （曾按 credits_na 收起，表现为「贴完 wps_sid 账号没刷出来」）。
     {
       uid: "oczen-anon",
       group: "oczen",
       nickname: "匿名",
+      credits: 0,
+      expiring_credits: 0,
+      unusable_credits: 0,
+      credits_na: true,
+      cooling: false,
+      until: "",
+      reason: "",
+      disabled: false,
+      last_checkin_at: "",
+      last_checkin_ok: false,
+    },
+    // 无积分**但有真实账号**的渠道（R130）：comate 一份 wps_sid = 一个 WPS 账号，
+    // 上游无余额端点 ⇒ credits_na=true，但必须仍能删除/停用/改名
+    // （粘错 sid 时没有删除入口就永久卡死）。
+    {
+      uid: "sid-0123456789abcdef",
+      group: "comate",
+      nickname: "粘错sid的号",
       credits: 0,
       expiring_credits: 0,
       unusable_credits: 0,
@@ -193,6 +213,9 @@ const patched =
   // 只能在源码作用域内赋值，故由改写注入 setter 而不是靠 globalThis）。
   // ⚠️ cache 必须按 uid 建键：真实代码是 detailCache[detailState.uid]，
   //    直接塞「响应对象」会让 detailCache[uid] 为 undefined（静默走空明细分支）。
+  // 降级链别名（R129）前端即时校验：fbRules / fbAliasValidate 是 `let` 与模块内函数，
+  // 由改写注入 setter + 校验入口，供「硬拒分支 + 软警告不阻止保存」的断言直接调用。
+  + ", fbAliasValidate, __setFbRules: (rs) => { fbRules = rs; }"
   + ", renderCreditDetail, showCreditDetail, __setCreditDetailState: (st, resp) => { detailState = st; detailCache = { [st.uid]: resp }; }"
   // 「不适用」默认收起（R103）：showNoCredit / acctFilter 都是 `let`，toggle 也要直接调
   + ", applyAcctFilter, toggleNoCredit, __setShowNoCredit: (v) => { showNoCredit = v; }, __setAcctFilter: (v) => { acctFilter = v; }"
@@ -287,6 +310,29 @@ check("非 officeace 账号不带「缺续期凭据」（渠道限定，避免�
     `实际 ${(cards.match(/需重新登录/g) || []).length} 个`);
 }
 
+// ---- 场景 1.75：无积分**但可删可停**的账号（R130，comate）----
+// 独立缺陷：旧判据 `fixedAcct = noCredits && !isCustomGroup(...)` 把 comate 当成
+// 「固定账号」⇒ 卡片只剩 🔒，无删除/停用/改名入口；而 comate 是真多账号池
+// （一份 wps_sid = 一个 WPS 账号，后端 RemoveAccount/DisableAccount 只硬拒 oczen/kilo）
+// ⇒ 粘错 sid 就永久卡死。这里锁住「无积分≠固定账号」两个维度必须分开。
+{
+  const cardOf = (name) =>
+    cards.split('<div class="acct-card').find((seg) => seg.includes(name)) || "";
+  const comateCard = cardOf("粘错sid的号");
+  check("comate 卡片渲染出来了", comateCard !== "");
+  check("comate 卡片**不得**是固定账号（无 🔒）", !comateCard.includes("固定账号，不可停用/删除"), comateCard.slice(0, 200));
+  check("comate 卡片有删除入口（粘错 sid 能删）", /onclick="removeAcct\('sid-/.test(comateCard), comateCard.slice(0, 400));
+  check("comate 卡片有停用入口", /onclick="toggleDisable\('sid-/.test(comateCard));
+  check("comate 卡片名字可改（非固定账号才可编辑）", /class="acct-name editable"/.test(comateCard));
+  check("comate 无积分 ⇒ 不给「刷新积分」按钮", !comateCard.includes("refreshOne('sid-"));
+  // 反向护栏：虚拟账号（oczen）必须仍然只有 🔒（否则「解耦」就解过头了）
+  const oczenCard = cardOf("匿名");
+  check("oczen 仍是固定账号（🔒 + 无删除入口）",
+    oczenCard.includes("固定账号，不可停用/删除") && !oczenCard.includes("removeAcct('oczen"));
+  check("VIRTUAL_ACCOUNTS 只含 oczen/kilo（与无积分名单是两个维度）",
+    /const VIRTUAL_ACCOUNTS = new Set\(\["oczen", "kilo"\]\)/.test(raw));
+}
+
 // ---- 场景 1.7：「不适用」账号默认收起 + 一键展开（R103，2026-10-19 用户要求）----
 // 需求原话：「把不适用的默认隐藏掉，但是有时候又得看一下」。
 // 难点不在隐藏，而在「默认值 + 可逆 + 状态不丢」三件事同时成立：
@@ -299,13 +345,25 @@ check("非 officeace 账号不带「缺续期凭据」（渠道限定，避免�
   const healthyCardOf = () => cards.split('<div class="acct-card').find((seg) => seg.includes("健康号")) || "";
   // 注意：按 '<div class="acct-card' 切分后，段内已不含 `class="acct-card`，
   // 故断言从 `hidden" data-group=` 这一段开始匹配（直接拿 class= 开头会永远不命中）。
-  check("默认收起：「不适用」账号卡片带 hidden 且 data-na=1",
+  check("默认收起：虚拟账号卡片带 hidden 且 data-na=1",
     /^ hidden" data-group="oczen" data-na="1"/.test(naCardOf()),
     naCardOf().slice(0, 120));
   check("默认收起：有余额的卡片不带 hidden（防「一刀切全收起」）",
     !/^[^"]*hidden/.test(healthyCardOf()), healthyCardOf().slice(0, 120));
-  check("data-na 由后端 credits_na 驱动（非前端渠道名单）",
-    /data-na="\$\{isNoCreditAcct\(a\) \? 1 : 0\}"/.test(raw));
+  // 收回合判据必须是「虚拟账号」：曾用 credits_na，导致用户粘完凭据（cline/comate/
+  // 自定义渠道）后卡片带 hidden，表现为「账号没刷出来」（R131）。
+  check("data-na 由虚拟账号名单驱动（isVirtualAcct），不是 credits_na",
+    /data-na="\$\{isVirtualAcct\(a\) \? 1 : 0\}"/.test(raw)
+      && !/naHiddenClass = \(!showNoCredit && isNoCreditAcct\(a\)\)/.test(raw));
+  {
+    // 反例护栏：fixture 里的 comate 账号（credits_na=true，用户亲手粘 wps_sid 加的）
+    // 必须默认可见 —— 这就是用户报的「贴进去 wps_sid 后账号没刷出来」。
+    const comateCard = cards.split('<div class="acct-card').find((seg) => seg.includes("粘错sid的号")) || "";
+    const head = comateCard.slice(0, comateCard.indexOf(">"));
+    check("用户添加的无积分账号（comate）默认不收起",
+      comateCard !== "" && !head.includes("hidden") && head.includes('data-na="0"'),
+      head.slice(0, 160));
+  }
 
   // 汇总条：收起态下不渲染 oczen 的「不适用」chip，只留一枚可点的开关。
   T.__setShowNoCredit(false);
@@ -314,7 +372,12 @@ check("非 officeace 账号不带「缺续期凭据」（渠道限定，避免�
   check("收起时汇总条不出现 oczen 的渠道 chip", !/data-wg="oczen"/.test(sumOff), sumOff.slice(0, 200));
   check("收起时汇总条保留「不适用」开关 chip（入口在原地）",
     /data-na-toggle="1"/.test(sumOff) && sumOff.includes("不适用"));
-  check("开关 chip 标出被收起的账号数（1号）", /<span class="cs-num">1号<\/span>/.test(sumOff));
+  // 被收起的只有虚拟账号（oczen 匿名）→ 1 号。comate 虽同样 credits_na，
+  // 但它是用户添加的真实账号，不进「被收起」计数（否则数字会误导人去「展开找回」）。
+  check("开关 chip 只统计被收起的虚拟账号（1号）", /<span class="cs-num">1号<\/span>/.test(sumOff), sumOff.slice(0, 300));
+  // 反向护栏：用户添加的无积分渠道 chip 常驻汇总条（贴完就能看见渠道 N 号）。
+  check("收起时 comate 渠道 chip 仍在（用户添加的渠道不被收起）",
+    /data-wg="comate"/.test(sumOff), sumOff.slice(0, 400));
   check("收起态开关不亮 on 高亮", !/cs-chip clickable cs-na on"/.test(sumOff));
 
   // 展开态：chip 回来、开关变 on、账号卡片不再 hidden。
@@ -680,6 +743,31 @@ check("用量卡片 5 列同行（.usage-cards repeat(5)）", /\.usage-cards \{[
   check("模型表空态占位行跨 7 列", document.getElementById("tblModelstbody").innerHTML.includes('colspan="7"'));
 }
 
+const regexOk = (re) => re.test(raw);
+
+// ---- 场景 1.8：Comate 登录三条路径（R132）----
+// 起因：分支构建部署到 NAS 后，用户点「一键登录」什么也没发生 —— CDP 拉起的是
+// **运行 wild-work 那台机器**的浏览器，而 NAS 没有桌面。结论不是把报错写漂亮，
+// 而是换一条与部署环境无关的登录路径：服务端申请二维码（扫码），外加可选的
+// 「接管本机浏览器」（用户自己开调试端口时才有）。
+{
+  const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  check("弹层带扫码区（服务端申请二维码）", html.includes('id="comateQrImg"') && html.includes('id="btnComateQrStart"'));
+  check("弹层带「用本机浏览器登录」区（默认隐藏，由能力探测决定是否显示）",
+    html.includes('id="comateBrowser"') && /<div class="cfg-section hidden" id="comateBrowser"/.test(html));
+  check("浏览器入口按钮由前端轮询后端状态", regexOk(/btnComateBrowserStart"\).onclick[\s\S]{0,120}startComateBrowser\(\)/));
+  check("打开弹层先探测浏览器能力，而不是先发登录请求",
+    /async function loadComateBrowserInfo/.test(raw) && /openComateDialog[\s\S]{0,400}loadComateBrowserInfo/.test(raw));
+  check("未配置调试端口时整块隐藏（不摆点了必失败的按钮）",
+    /function loadComateBrowserInfo[\s\S]{0,900}!info\.configured\) return/.test(raw));
+  check("配置了但端口不通时给出原因并禁用按钮",
+    /info\.available[\s\S]{0,300}disabled = !info\.available/.test(raw));
+  check("扫码轮询走后端状态接口", /comatePollPath = "\/api\/login\/comate_qr_status"/.test(raw));
+  check("关闭弹层同时取消扫码与浏览器两条会话",
+    /cancelComateLogin[\s\S]{0,400}comate_qr_cancel[\s\S]{0,200}comate_browser_cancel/.test(raw));
+  check("手工兜底仍在（整段 Cookie 也能粘）", html.includes('id="comateSidInput"') && html.includes('id="btnComateToggleManual"'));
+}
+
 // ---- 输出 ----
 let failed = 0;
 for (const [name, pass, extra] of results) {
@@ -917,6 +1005,64 @@ for (const [label, re] of uniq) {
     ["降级链 hint 写明两种触发形态（模型全冷 / 整渠道全灭）",
       /无账号可承载[\s\S]{0,120}整渠道/.test(html)],
     ["降级记录区块标题不再写死「主模型全冷」", !html.includes("主模型全冷切备胎")],
+  ];
+  for (const [label, pass] of need) {
+    console.log(`  ${pass ? "✅" : "❌"} ${label}`);
+    if (!pass) failed++;
+  }
+}
+
+// ---- 降级链别名（R129）：head 行内输入框 + 只读 chip + 复制 + ? 说明 + 前端校验 ----
+// 与上面同族：别名是「后端有字段、面板没接线」就完全不生效的功能，故把接线一并锁死。
+{
+  const html = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+  const need = [
+    // 输入框必须在规则 head 行内（不额外占一行）——渲染模板里 .fb-rule-head 内出现 fb-name-edit
+    ["别名输入框渲染在规则 head 行内（不额外占行）",
+      /class="fb-rule-head">[\s\S]{0,600}fb-name-edit[\s\S]{0,400}fb-from-edit/.test(raw)],
+    ["别名输入框带 data-name-idx 与可选占位提示",
+      raw.includes("data-name-idx=") && raw.includes("别名（可选，如 fast）")],
+    ["卡片正文有只读别名 chip（「客户端可直接请求」）",
+      raw.includes("fb-alias-chip") && raw.includes("客户端可直接请求")],
+    ["chip 带复制按钮且接线到 copyText",
+      raw.includes("data-copy-alias") && /data-copy-alias\][\s\S]{0,200}copyText\(/.test(raw)],
+    ["无别名时 chip 不渲染（条件模板）",
+      /\$\{r\.name \?/.test(raw)],
+    ["? 说明写明别名语义（等同于主力模型 + 不参与备胎链 + 大小写敏感）",
+      html.includes("别名</b>是主力模型的另一个名字") && html.includes("别名不参与备胎链")
+      && html.includes("大小写敏感")],
+    ["别名输入框 change 提交接线（校验 + 回滚）",
+      raw.includes('classList.contains("fb-name-edit")') && raw.includes("不能含 / 、空白、逗号或 *")],
+    ["前端即时校验覆盖硬拒分支（斜杠 / 空白逗号星号 / 重名 / model_map / 渠道名）",
+      raw.includes("function fbAliasValidate()") && raw.includes("compat.model_map 的键重名")
+      && raw.includes("与渠道名重名") && raw.includes("别名不可重复")],
+    ["软警告（与真实裸名重合）只提示、不阻止保存",
+      html.includes('id="fbAliasWarn"') && /bareNames\.has\(nm\)[\s\S]{0,120}warns\.push/.test(raw)
+      && /const \[hardErr\] = fbAliasValidate\(\);[\s\S]{0,120}if \(hardErr\)/.test(raw)],
+    ["保存后端硬拒别名含 /（唯一真相在服务端）",
+      readFileSync(new URL("../internal/app/app.go", import.meta.url), "utf8").includes("不能含 /（别名是裸名")],
+    // 前端即时校验的**行为**断言（不只看代码里有几行）：逐条硬拒必须报错，
+    // 裸名重合必须只出软警告（否则用户被硬拦或根本不知情）。
+    ["前端即时校验：六条硬拒各一例都报错",
+      (() => {
+        const cases = [
+          [{ from: "a/b", to: ["c/d"], name: "x/y" }],
+          [{ from: "a/b", to: ["c/d"], name: "x y" }],
+          [{ from: "a/b", to: ["c/d"], name: "x,y" }],
+          [{ from: "a/b", to: ["c/d"], name: "x*" }],
+          [{ from: "a/b", to: ["c/d"], name: "dup" }, { from: "a/e", to: ["c/d"], name: "dup" }],
+          [{ from: "a/b", to: ["c/d"], name: "workbuddy" }],
+        ];
+        return cases.every((rs) => { T.__setFbRules(rs); return T.fbAliasValidate()[0] !== ""; });
+      })()],
+    ["前端即时校验：空别名合法（不报错不警告）",
+      (() => { T.__setFbRules([{ from: "a/b", to: ["c/d"], name: "" }]);
+        const [h, w] = T.fbAliasValidate(); return h === "" && w === ""; })()],
+    ["前端即时校验：与真实裸名重合只出软警告（不硬拦）",
+      (() => { T.__setFbRules([{ from: "a/b", to: ["c/d"], name: "glm-5.3" }]);
+        const [h, w] = T.fbAliasValidate(); return h === "" && w.includes("裸名重合"); })()],
+    ["软警告不阻止保存（saveModelFallback 只硬拦 hardErr）",
+      raw.includes(`if (hardErr) { $("fbErr").textContent = hardErr; return; }`)],
   ];
   for (const [label, pass] of need) {
     console.log(`  ${pass ? "✅" : "❌"} ${label}`);
@@ -1695,8 +1841,9 @@ for (const [label, re] of uniq) {
     raw.includes("for (let l = 42; l >= 22; l--)") &&
     raw.includes("1.05 / (relLuminance(hex) + 0.05) >= 4.5"));
 
-  // 内建 21 色两两可辨：完全同色会导致图上两条线重叠（原 zcode/qwenwork、
+  // 内建渠道色两两可辨：完全同色会导致图上两条线重叠（原 zcode/qwenwork、
   // gemini/wb、codearts/qoder、lobsterai/loomy 四对完全相同）
+  // 数量从 CH_CLASS 派生，不写死：写死时新增渠道（comate 是第 22 个）会让标签与实际脱节。
   const hexOf = {};
   for (const c of CH) {
     const m = css.match(new RegExp(`--ch-${c}:\\s*(#[0-9a-fA-F]{6})`));
@@ -1707,7 +1854,9 @@ for (const [label, re] of uniq) {
   for (let i = 0; i < names.length; i++)
     for (let j = i + 1; j < names.length; j++)
       if (hexOf[names[i]] === hexOf[names[j]]) dup.push(`${names[i]}=${names[j]}`);
-  checkPal("21 个内建渠道色两两不同（无完全同色）", dup.length === 0, dup.join(", "));
+  // 计数只报内建（hexOf 含 custom 兜底色，它不是一条渠道）
+  const builtinColorCount = Object.keys(hexOf).filter((k) => k !== "custom").length;
+  checkPal(`${builtinColorCount} 个内建渠道色两两不同（无完全同色）`, dup.length === 0, dup.join(", "));
 
   checkPal("渠道按钮配色全部走 var(--ch-*)，CSS 里无硬编码 hex",
     !/\.btn\.primary\.alt[^{]*\{[^}]*#[0-9a-fA-F]{6}/.test(css));
@@ -1801,7 +1950,7 @@ for (const [label, re] of uniq) {
       !/const CH_NAMES\b/.test(raw) && /const chLabel = \(k\) => CH_LABEL\[k\]/.test(raw));
 
     // 5) 配色规范文档必须与 CSS 实际色值一致（R99 文档化）。
-    // 为什么需要：docs/渠道配色规范.md 把 21 个色值当「规范基线」公布，一旦有人改
+    // 为什么需要：docs/渠道配色规范.md 把全部内建色值当「规范基线」公布，一旦有人改
     // CSS 不改文档，文档就变成错误信息（比没文档更糟——后来者会按错的基线去改）。
     // 这里逐行比对 §3 色值表的 hex 与 :root 的 --ch-*，任一不一致即失败。
     {

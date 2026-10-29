@@ -1,9 +1,9 @@
 # Wild-Work AGENTS.md（索引 + 红线版 v2，2026-10-17）
 
 > 一句话：系统托盘 daemon + 系统浏览器 Web UI 的多平台（Win/mac）多渠道账号聚合工具（Go）。
-> master=v2.9.x；v0.2.x 在 legacy-wails 分支（不再维护）。
+> master=v2.10.x；v0.2.x 在 legacy-wails 分支（不再维护）。
 > **全文快照（决议明细/不变量全 22 条/架构/构建细节）：[docs/AGENTS-full-20261021.md](docs/AGENTS-full-20261021.md)**（20261018 为上一版历史快照）；
-> **决议 R1–R125 全文（R78 空号；改动相关代码前必读对应条目）：[docs/决议项.md](docs/决议项.md)**。
+> **决议 R1–R134 全文（R78 空号；改动相关代码前必读对应条目）：[docs/决议项.md](docs/决议项.md)**。
 
 ## 0. 最高纪律（违反即严重缺陷）
 
