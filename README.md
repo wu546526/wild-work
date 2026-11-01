@@ -12,7 +12,7 @@
 - **思考链死循环检测（防癫拦截）**：流式生成中逐帧检测推理复读/空转，命中即中断 SSE 并向客户端返回错误（`code=upstream_reasoning_loop`），由下游 AI 客户端自行重试恢复；不罚账号（模型级问题），默认开启，面板「设置」可关闭
 - **OpenAI 兼容代理**：`/v1/chat/completions`、`/v1/models`，支持流式/非流式，模型前缀路由
 - **错误分类精细化**：区分「请求问题」与「账号问题」——内容拦截/上下文超限不罚号，限流/风控/账号故障分级冷却，429 不再误判余额耗尽；**单账号渠道（OpenCodeZen）例外：任何错误均不冷却**（无号可轮换，惩罚即等于整渠道下线）
-- **二十一渠道聚合**：22 条内建渠道统一按「模型前缀路由」接入（`渠道前缀/<model>`），粘性路由优先复用账号以提升会话缓存利用率，选号按**最早到期优先**（快过期的积分先烧）；其中旧 Qoder（`qoder/*`）仅保留路由、界面已下线，可添加的是 21 条。渠道明细见下文[二十一渠道聚合](#二十一渠道聚合)
+- **二十二渠道聚合**：23 条内建渠道统一按「模型前缀路由」接入（`渠道前缀/<model>`），粘性路由优先复用账号以提升会话缓存利用率，选号按**最早到期优先**（快过期的积分先烧）；其中旧 Qoder（`qoder/*`）仅保留路由、界面已下线，可添加的是 22 条。渠道明细见下文[二十二渠道聚合](#二十二渠道聚合)
 - **Cline 免费池**（`cline/*`）：粘贴官方 `sk_` API Key 即用（`app.cline.bot` 自行注册并创建，Key 不过期、不轮换、不与浏览器/客户端互踢）；本渠道**只调度免费模型**，多把 Key 须来自**多个独立账号**（官方额度按账号计，同账号多 Key 共享一份额度，面板会自动识别并提示）
 - **匿名免费通道**（OpenCodeZen）：内置 `public` 凭证即可调用 Zen 上的免费模型（含 `big-pickle`），无需注册/登录；面板固定一个 `[OpenCodeZen] 匿名` 条目（不可增删停用、无签到、积分显示「不适用」）
 - **自动签到**：每日定时签到领额度（Qoder 双区含 10:00–12:00 窗口重试，避免上游活动延迟导致漏领；小浣熊走工作台接口触发**惰性落账**的每日积分，见下），token 保活，冷却状态机
@@ -26,9 +26,9 @@
 - **developer→system 角色转换**：自动将下游 Agent 发送的 `<developer>` 角色改写为 `<system>`，避免上游触发内容过滤
 - **上游协议头仿真**：出站自动注入官方客户端指纹头（`X-CodeBuddy-Request`、`X-Machine-ID` 等），降低风控误判风险
 
-## 二十一渠道聚合
+## 二十二渠道聚合
 
-`provider.BuiltinKinds()` 共声明 **22 条内建渠道**，统一按「模型前缀路由」接入（`渠道前缀/<model>`），粘性路由优先复用账号以提升会话缓存利用率，选号按**最早到期优先**（快过期的积分先烧）；其中旧 Qoder（`qoder/*`）仅保留路由、界面已下线 ⇒ 面板上可添加的是 **21 条**。另有自定义渠道（`custom_channels`，见「自定义渠道接入」）可接入任意 OpenAI 兼容 API。
+`provider.BuiltinKinds()` 共声明 **23 条内建渠道**，统一按「模型前缀路由」接入（`渠道前缀/<model>`），粘性路由优先复用账号以提升会话缓存利用率，选号按**最早到期优先**（快过期的积分先烧）；其中旧 Qoder（`qoder/*`）仅保留路由、界面已下线 ⇒ 面板上可添加的是 **22 条**。另有自定义渠道（`custom_channels`，见「自定义渠道接入」）可接入任意 OpenAI 兼容 API。
 
 | 渠道 | 模型前缀 | 接入方式 | 说明 |
 |------|----------|----------|------|
@@ -44,7 +44,8 @@
 | Loomy（讯飞） | `loomy/*` | 从客户端导入 | 导入型渠道：凭据从**本机已登录的官方客户端**读取；上游无 refresh 端点，session 约 14 天，到期需重新导入 |
 | 智谱清言 | `glm/*` | CDP 自动捕获 | **网页版私有接口**（非开放平台），凭据是浏览器 Cookie 里的 `chatglm_refresh_token`；新账号须在智谱清言 App 登录一次才发放初始额度 |
 | Cline | `cline-free/*`（兼容旧写法 `cline/*`） | 粘贴官方 API Key | 只调度免费模型；Key 不过期、不轮换；官方额度按账号计，多把 Key 须来自**多个独立账号**（同账号多 Key 共享一份额度，面板会自动识别并提示） |
-| WPS Comate | `comate/*` | 扫码登录 / 本机浏览器接管 / 手工粘贴 | WPS 网页版模型代理（`comate.wps.cn`）：**扫码登录**为默认路径（服务端向 `qr.wps.cn` 申请二维码，面板就地显示，手机 WPS 扫码确认后由服务端换出 Cookie —— 无需桌面、无需浏览器，NAS/docker 可用；**Cookie 一出现 ≠ 登录完成**，判据是上游 `/models` 校验通过）；有桌面的本机部署可配置 `login.comate_browser_cdp` 接管**已在跑**的浏览器（`--remote-debugging-port`）直接读登录态；任何环境都能展开「手工方式」粘贴 `wps_sid`（整段 Cookie 头也直接吃）；模型列表由上游 `/models` 动态下发（GLM/DeepSeek/MiniMax/MiMo 等，上下文窗口为上游官方声明）；**上游无余额查询接口** ⇒ 账号卡片的积分显示「不适用」，消耗改由每次回答的 `usage.credits` 逐请求累计（平台表「今日消耗」列以 `(精)` 标注，见 R130）；积分按 WPS 账号计，多份 sid 须来自**多个独立账号**（面板会自动识别并提示） |
+| WPS Comate | `comate/*` | 扫码登录 / 本机浏览器接管 / 手工粘贴 | WPS 网页版模型代理（`comate.wps.cn`）：**扫码登录**为默认路径（服务端向 `qr.wps.cn` 申请二维码，面板就地显示，手机 WPS 扫码确认后由服务端换出 Cookie —— 无需桌面、无需浏览器，NAS/docker 可用；**Cookie 一出现 ≠ 登录完成**，判据是上游 `/models` 校验通过）；有桌面的本机部署可配置 `login.comate_browser_cdp` 接管**已在跑**的浏览器（`--remote-debugging-port`）直接读登录态；任何环境都能展开「手工方式」粘贴 `wps_sid`（整段 Cookie 头也直接吃）；模型列表由上游 `/models` 动态下发（GLM/DeepSeek/MiniMax/MiMo 等，上下文窗口为上游官方声明）；**额度查得到**（主积分 = `/llmproxy/v1/user/token-usage` 的每日额度剩余；该池为空的账号回退 `/api/coserve/v1/billing/v3/credits/trial` 的「免费额度」，见 R136/R138。明细里每日/每月/免费额度各自成条，倍率取每款模型的 `consume_ratio`），并支持「刷新积分」；积分按 WPS 账号计，多份 sid 须来自**多个独立账号**（面板会自动识别并提示） |
+| WPS 灵犀 | `lingxi/*` | 扫码 / 粘贴 `wps_sid`（CDP 自动捕获） | WPS 灵犀（`lingxi.kdocs.cn`）网页版助手：两段式对话（先建 session 再 completions SSE），模型目录取上游 `plans` 动态下发，`reasoning_effort` 三档映射；每日签到 + 余额查询（智点口径）。凭据就是 WPS 网页版 Cookie 里的 `wps_sid`，与 comate 共用同一份 Cookie 但账号 uid 带 `lxsid-` 前缀，两渠道互不串号 |
 | 华为云果办 OfficeAce | `officeace/*` | 自助 OAuth／从客户端导入 | 华为云 AgentArts 模型网关；两条添加路径：主按钮自助 OAuth（华为云授权码 + PKCE + DPoP，跨平台），次按钮读本机 OfficeAce 桌面端凭据（临时 AK/SK 经 DPAPI 解密，仅 Windows）；对话走不过期的网关 Basic 凭据，每日签到的临时凭据约 2 小时有效并自动续期 |
 | OpenCodeZen | `oczen/*` | 无需账号 | 匿名免费通道，内置 `public` 凭证即可调用 Zen 免费模型 |
 | Kilo | `kilo/*` | 无需账号 | 免密免费池 |
@@ -89,6 +90,7 @@
 | [Q-shuang-dot/officeace2api](https://github.com/Q-shuang-dot/officeace2api) | 华为云果办 OfficeAce 渠道协议依据（MIT）——V4/V11 华为云签名（`src/quota.mjs`）、网关错误码分类（`src/server.mjs`）、`max_tokens` 推理预算常量（`src/config.mjs`）、桌面端凭据发现与 DPAPI/AES-256-GCM 档案解密（`src/discover*.mjs` / `src/dpapi.mjs`）、DPoP + PKCE 自助 OAuth（`src/oauth.mjs`）、refresh_token 一次性轮换（`src/refresh.mjs`）；本项目只取协议与凭据链路，其**批量注册/接码**、Web 控制台、Windows 计划任务看门狗未采用 |
 | [luawei1/cline2api](https://github.com/luawei1/cline2api) | Cline 渠道协议逆向参考（MIT；虽未采用其 WorkOS OAuth 方案，模型/对话协议知识有参考，`recommended-models` free 池机制亦借鉴自其分析） |
 | [DiEr-TouShou/dsh-connect-comate](https://github.com/DiEr-TouShou/dsh-connect-comate) | WPS Comate 渠道协议逆向参考（MIT；虽未采用其 DSH 插件封装与凭据密封存储，comate 网关的 Cookie-only 鉴权形态、思考档位线值、错误文案分类与请求体规范化的知识有参考） |
+| [KevinFX-code/magpie-wps-lingxi](https://github.com/KevinFX-code/magpie-wps-lingxi) | WPS 灵犀（`lingxi/*`）渠道协议依据（MIT）——两段式对话（先建 session 再 completions）、三专用头、SSE 9 帧序列、签到与智点余额端点均由此逆向而来；本仓只取协议知识、未复用其代码 |
 | [donghangxunlang-cmd/dsh-attention-health](https://github.com/donghangxunlang-cmd/dsh-attention-health) | 思考链死循环（发癫）检测算法来源——`lib/guard.js` 的四条复读/空转判据与防误杀护栏（本项目只取死循环检测，健康评估/工作交接/会话日志未采用） |
 | [ttales430/wild-work PR #46](https://github.com/rockswang/wild-work/pull/46) | 智谱清言渠道实现（含 CDP 登录编排） |
 
@@ -513,7 +515,7 @@ curl -X POST "http://127.0.0.1:7863/v1/systemone" \
   - ⚠️ **平台限制**：MonkeyCode / 小浣熊 / Loomy 的「从客户端导入」路径探测**跨平台**（用标准用户目录 / 环境变量定位客户端凭据，macOS / Linux 上客户端把配置写在标准位置即可命中，找不到则返回明确报错）。小浣熊的**网页版自动登录同样跨平台**（纯 HTTP + 系统 Edge/Chrome，不依赖注册表）；小浣熊 / Loomy 官方另有 macOS / Linux 客户端，MonkeyCode 客户端则仅发布过 Windows 版（其导入在非 Windows 仍会按上述口径尽力而为）。其余渠道（WorkBuddy 系 / Trae 系 / Qoder 系 / 千问办公 / 智谱清言 / Cline）跨平台可用（Cline 是纯 HTTP + 官方 API Key，不依赖本机客户端，天然跨平台）。
 - **账号管理**：卡片显示积分、签到状态（WorkBuddy 国际版显示「自动领日活奖励」）；图标按钮操作（签到 ✓ / 刷新 ↻ / 停用 ⏸ / 删除 ✕）
   - **修改显示名**：点击卡片上的账号名即可修改，用于给账号起好认的别名
-  - 账号按固定渠道序展示：OpenCodeZen → WorkBuddyCN → WorkBuddyAI → QoderCN → QoderCOM → TraeWork → 千问办公 → 智谱清言 → Cline → MonkeyCode → 小浣熊 → Loomy
+  - 账号按**渠道显示名的字母序**展示（Unicode 码位序，中文名因码位高自然排在最后）：Cline → CodeArts → Gemini → Kilo → LobsterAI → Loomy → MiniMax → MonkeyCode → OfficeAce → OpenCodeZen → Qoder → QoderCN → QoderCOM → TraeCode → TraeWork → WPS Comate → WPS 灵犀 → WorkBuddyAI → WorkBuddyCN → ZCode → 千问办公 → 小浣熊 → 智谱清言；**自定义渠道硬编码排在最后**（同组内按渠道标识排）。账号卡片、积分汇总条、费率 tab 三处同一顺序，规则单一来源（见决议 R142）
   - 积分显示为「可用积分」；若该账号还有本工具用不了的额度（如 TraeWork 官方客户端专用池），会追加显示 `/ N 不可用`
 - **积分明细**：鼠标悬停积分数字显示套餐明细（含有效期与可用/不可用小计），条目多时用底部 `‹ ›` 翻页
 - **刷新积分**：面板顶部按钮，批量刷新全部账号余额

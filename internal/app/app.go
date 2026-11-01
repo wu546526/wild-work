@@ -26,11 +26,13 @@ import (
 	"wild-work/internal/config"
 	"wild-work/internal/custom"
 	"wild-work/internal/ledger"
+	"wild-work/internal/lingxi"
 	"wild-work/internal/login"
 	logincodearts "wild-work/internal/login_codearts"
 	"wild-work/internal/login_comate"
 	logingemini "wild-work/internal/login_gemini"
 	"wild-work/internal/login_glm"
+	loginlingxi "wild-work/internal/login_lingxi"
 	loginlobsterai "wild-work/internal/login_lobsterai"
 	loginloomy "wild-work/internal/login_loomy"
 	loginminimax "wild-work/internal/login_minimax"
@@ -61,7 +63,7 @@ import (
 )
 
 // Version 版本号。
-const Version = "2.10.0"
+const Version = "2.11.1"
 
 const (
 	loginTimeout   = 5 * time.Minute
@@ -348,52 +350,65 @@ func (a *App) allStatuses() []pool.Status {
 	return out
 }
 
-// channelOrder 渠道固定展示顺序（面板账号卡片/费率表/设置代理列表统一用此序）。
-// 旧 Qoder 已下线不列；未出现在表中的渠道排最后（按字母序）。
-var channelOrder = map[provider.Kind]int{
-	provider.Oczen: 0, provider.WorkBuddy: 1, provider.WorkBuddyAI: 2,
-	provider.QoderCN: 3, provider.QoderCOM: 4, provider.TraeWork: 5, provider.QwenWork: 6,
-	provider.GLM:       7,
-	provider.OfficeAce: 8,
-	provider.Kilo:      9, // 免密免费池：排序上紧随 oczen 之后（同属无账号渠道）
-	provider.Minimax:   10,
-	provider.LobsterAI: 11,
-	provider.ZCode:     12,
-	provider.Gemini:    13,
-	provider.CodeArts:  14,
-	provider.Comate:    15,
+// channelDisplayRank 渠道展示名次（索引即排序键），从 provider.ChannelDisplayOrder 派生 ——
+// 与前端 CH_LABEL / CH_SUMMARY_ORDER、面板按钮序、费率 tab 序全部同源（R142）。
+var channelDisplayRank = func() map[provider.Kind]int {
+	m := make(map[provider.Kind]int, len(provider.ChannelDisplayOrder))
+	for i, k := range provider.ChannelDisplayOrder {
+		m[k] = i
+	}
+	return m
+}()
+
+// channelSortKey 面板渠道展示排序键（R142）：
+//   - tier 0 = 内建渠道，按**显示名的 UTF-8 字节序**（rank 即 ChannelDisplayOrder 下标）；
+//   - tier 1 = 自定义渠道 / 未登记渠道，**硬编码钉在最末**，组内按渠道标识字节序，
+//     保证同一批自定义渠道每次渲染顺序一致（不依赖入参顺序）。
+//
+// 旧 Qoder 已从界面下线（代码与路由保留）：它仍是内建渠道、有显示名，故落在「Q」位置，
+// 存量账号不再被特殊钉到最末——统一规则不为单个已下线渠道开例外。
+type channelSortKey struct {
+	tier int
+	rank int
+	name string
+}
+
+func channelSortKeyOf(k provider.Kind) channelSortKey {
+	if r, ok := channelDisplayRank[k]; ok {
+		return channelSortKey{tier: 0, rank: r}
+	}
+	return channelSortKey{tier: 1, name: k.String()}
+}
+
+func (a channelSortKey) less(b channelSortKey) bool {
+	if a.tier != b.tier {
+		return a.tier < b.tier
+	}
+	if a.tier == 0 {
+		return a.rank < b.rank
+	}
+	return a.name < b.name
 }
 
 // feeChannelOrder 「模型列表和费率」面板的渠道分组顺序。
-// 与 channelOrder 分开维护：本表把 Oczen 放首位（其免费模型最常被查），
-// kilo 紧随其后（同为免密免费池），且含 TraeCode（与 TraeWork 共账号但模型集不同，需独立成组）。
-var feeChannelOrder = []provider.Kind{
-	provider.Oczen, provider.Kilo, provider.WorkBuddy, provider.WorkBuddyAI, provider.QoderCN,
-	provider.QoderCOM, provider.TraeWork, provider.TraeCode, provider.QwenWork, provider.GLM,
-	provider.Cline, // 漏在此表 = 面板永远不出该渠道 tab（buildFeesChannels 只遍历本表）
-	provider.Comate,
-	provider.MonkeyCode,
-	provider.Raccoon,
-	provider.Loomy,
-	provider.Minimax,
-	provider.LobsterAI,
-	provider.ZCode,
-	provider.Gemini,
-	provider.CodeArts,
-	provider.OfficeAce,
-}
-
-// channelRank 渠道排序键：未知渠道排最后。
-func channelRank(k provider.Kind) int {
-	if r, ok := channelOrder[k]; ok {
-		return r
+// 与面板账号卡片/汇总条同序（R142：按渠道显示名字节序），旧 Qoder 已下线故不列
+// （buildFeesChannels 也会跳过它）。原先「Oczen/Kilo 置首位」的特例被统一规则取代。
+var feeChannelOrder = func() []provider.Kind {
+	out := make([]provider.Kind, 0, len(provider.ChannelDisplayOrder))
+	for _, k := range provider.ChannelDisplayOrder {
+		if k == provider.Qoder {
+			continue
+		}
+		out = append(out, k)
 	}
-	return 100
-}
+	return out
+}()
 
-// sortChannelsByOrder 按 channelOrder 固定顺序稳定排序渠道条目（泛型，复用于各展示处）。
+// sortChannelsByOrder 按展示序稳定排序渠道条目（泛型，复用于各展示处）。
 func sortChannelsByOrder[T any](items []T, kindOf func(T) provider.Kind) {
-	sort.SliceStable(items, func(i, j int) bool { return channelRank(kindOf(items[i])) < channelRank(kindOf(items[j])) })
+	sort.SliceStable(items, func(i, j int) bool {
+		return channelSortKeyOf(kindOf(items[i])).less(channelSortKeyOf(kindOf(items[j])))
+	})
 }
 
 // creditsNAKind 判定该渠道的「积分」概念是否不适用（面板显示「不适用」而不是 0）。
@@ -402,15 +417,19 @@ func sortChannelsByOrder[T any](items []T, kindOf func(T) provider.Kind) {
 //   - oczen / kilo：免密免费池，根本没有账号/余额概念；
 //   - cline：上游**确无余额端点**（/credits /usage /billing /quota /me 等 12 个候选实测全 404），
 //     属于「查不到」。把这种情况显示成 0 会被误读成「额度已用光」，故同样走 NA。
-//   - comate：上游无余额端点，消耗只体现在逐请求 usage.credits 里（R130），
-//     余额永远查不到 ⇒ 同样走 NA（否则面板恒显「0 可用积分」，与「真的用光了」无法区分）。
 //   - 自定义渠道（R66）：无积分与额度接口，同样走 NA。
+//
+// ⚠️ comate **不在此列**（R136 起）：R130 曾据「/credits /userinfo /me 全 404」
+// 判成 NA，但真实额度端点是 `/llmproxy/v1/user/token-usage`（每日额度
+// limit/remain/used + 周期明细），额度只有「每日」一种口径
+// `lingxi.kdocs.cn/api/public/v1/credits/balance`。两者都在 internal/comate/credits.go
+// 里解析，面板因此能显示真实剩余并支持「刷新积分」。
 //
 // 注意：**ZCode 不走这里**（尽管它的额度也不是积分）——它有真实的 token 桶要展示，
 // 走 creditsUnit="token" 的「Token 计数」面板，而不是「不适用」（见 creditsUnit）。
 func (a *App) creditsNAKind(group string) bool {
 	if group == provider.Oczen.String() || group == provider.Kilo.String() ||
-		group == provider.Cline.String() || group == provider.Comate.String() {
+		group == provider.Cline.String() {
 		return true
 	}
 	return a.isCustomChannel(group)
@@ -821,6 +840,16 @@ func init() {
 		Start:    loginraccoon.Start,
 		Poll:     wrapPoll(loginraccoon.Poll, loginraccoon.ErrPending, func(a *App, r loginraccoon.Result) error { a.completeRaccoonLogin(r); return nil }),
 		Shutdown: loginraccoon.Shutdown,
+	}
+	// Lingxi：WPS 灵犀网页版 CDP 捕获 wps_sid（与 Raccoon 同款范式）。粘贴路径
+	// （SubmitLingxiSID，F12 复制 Cookie）是等价入口，两条路径共用 persistLingxiAccount
+	// 入库，文件格式与同账号告警语义完全一致。
+	// pollTimeout 对齐包内 10m 等待上限：通用 5m 会先到、关掉还在等用户登录的浏览器。
+	loginFlows[provider.Lingxi] = &loginFlow{
+		Start:       loginlingxi.Start,
+		Poll:        wrapPoll(loginlingxi.Poll, loginlingxi.ErrPending, func(a *App, r loginlingxi.Result) error { return a.completeLingxiLogin(r) }),
+		Shutdown:    loginlingxi.Shutdown,
+		pollTimeout: loginlingxi.PollTimeout,
 	}
 
 	// —— 不通过本表发起的渠道（改造前 A 表的四种语义，现统一为说明文字）——
@@ -1670,13 +1699,16 @@ func (a *App) SubmitComateSID(sid string) (string, string, error) {
 	if s == "" {
 		return "", "", errors.New("wps_sid 不能为空")
 	}
-	uid, err := comate.ValidateSID(s)
+	uid, models, err := comate.ValidateSIDWithModels(s)
 	if err != nil {
 		return "", "", err
 	}
 
 	// 同账号检测：与已入库 comate 账号的 sid 逐字比对。
+	// 顺带取回「已存在的这个账号的昵称」——用户可能在面板上手工改过名（实测就有人改成
+	// 「business」），重贴 sid 时不能把人家改的名字冲掉。
 	warn := ""
+	prevNick := ""
 	if existing, lerr := auth.LoadComateDir(a.cfg.AuthDir); lerr == nil {
 		for _, e := range existing {
 			if e.AccessTokenValue() == s {
@@ -1685,13 +1717,29 @@ func (a *App) SubmitComateSID(sid string) (string, string, error) {
 				break
 			}
 		}
+		for _, e := range existing {
+			if e.UID == uid {
+				prevNick = e.Nickname
+				break
+			}
+		}
 	}
 
 	_ = os.MkdirAll(a.cfg.AuthDir, 0o755)
+	// 昵称用上游真实身份（R136）：/api/coserve/v1/users/current 会给昵称与企业名，
+	// 比「WPS 账号 2f4da9」可读得多——多账号时一眼能分清企业号与个人号。
+	// 取不到就回退 uid 尾号（不让装饰性请求挡住保存凭据）。
+	nick := comateNicknameFor(uid, prevNick, func() (string, error) {
+		nickName, company, perr := comate.FetchProfile(s)
+		if perr != nil {
+			return "", perr
+		}
+		return comate.DisplayName(nickName, company), nil
+	})
 	ca := &auth.Auth{
 		Kind:        "comate",
 		UID:         uid,
-		Nickname:    comateNickname(uid),
+		Nickname:    nick,
 		AccessToken: s,
 		// Cookie 无过期概念：ExpiresAt 必须远期，0 会让 NeedsRefresh 恒真（不变量 21 同款陷阱）
 		ExpiresAt: comate.FarFutureExpiry(),
@@ -1701,18 +1749,192 @@ func (a *App) SubmitComateSID(sid string) (string, string, error) {
 		return "", "", fmt.Errorf("保存 Comate 凭据失败：%w", err)
 	}
 	// 日志零 token（不变量 2）：只打 uid，绝不打完整 sid
-	log.Printf("comate 账号已添加（粘贴 wps_sid）uid=%s 同账号告警=%v", uid, warn != "")
+	log.Printf("comate 账号已添加（粘贴 wps_sid）uid=%s 模型数=%d 同账号告警=%v", uid, models, warn != "")
 	a.reloadAccounts()
 	a.afterAccountAdded(provider.Comate)
+	if models == 0 {
+		// R135：目录为空 = 这个 WPS 账号在 Comate 侧一个模型都没有（典型：个人号「注册了但没开通」）。
+		// 把它留在池里的代价是整条渠道瘫痪：实测每次对话都被它接走、返回 mock 帧「未配置可用模型」，
+		// 而该帧被归为模型级错误（ErrNotFound），账号永远不会冷却 ⇒ 6/6 全失败。
+		// 故落盘后立刻停用：账号仍可见、可手动启用，但没有模型就不参与路由。
+		// 走 Pool.Disable 而非 DisableAccount，是为了让停用原因写在账号卡片上（面板启用时自动清空）。
+		if rt, _ := a.findRuntimeAuth(uid); rt != nil && rt.Pool != nil {
+			rt.Pool.Disable(uid, "该账号没有可用模型（未开通 Comate），已自动停用")
+			log.Printf("comate 账号暂无可用模型，已自动停用 uid=%s", uid)
+		} else {
+			log.Printf("comate 账号暂无可用模型，但未找到运行时（无法自动停用）uid=%s", uid)
+		}
+		noModels := "该账号在 Comate 侧没有任何可用模型（多半还没开通 Comate，个人号常见），" +
+			"已自动停用以免拖累整个渠道；开通后在这个账号上点『启用』即可。"
+		if warn == "" {
+			warn = noModels
+		} else {
+			warn += " " + noModels
+		}
+	}
 	return uid, warn, nil
 }
 
+// comateNicknamePrefix 占位昵称前缀：R136 之前的账号昵称只有这个 + uid 尾号。
+const comateNicknamePrefix = "WPS 账号"
+
 // comateNickname 账号展示名（uid 末尾 6 位足够区分同一台机器上的多个 WPS 账号）。
+// R136 起这是**兜底**：正常路径用 comate.FetchProfile 拿真实昵称与企业名。
 func comateNickname(uid string) string {
 	if len(uid) <= 6 {
-		return "WPS 账号"
+		return comateNicknamePrefix
 	}
-	return "WPS 账号 " + uid[len(uid)-6:]
+	return comateNicknamePrefix + " " + uid[len(uid)-6:]
+}
+
+// comateNicknameFor 决定保存凭据时写的昵称：
+//  1. 已存在且**不是占位昵称**的名字优先 —— 那是用户自己改的，不能因为重贴 sid /
+//     自动巡检就冲掉（实测有用户把企业号改成「business」）；
+//  2. 否则取上游真实身份（昵称（企业名））；
+//  3. 再不行回退 uid 尾号，绝不让装饰性请求挡住保存凭据。
+func comateNicknameFor(uid, prev string, fetch func() (string, error)) string {
+	if p := strings.TrimSpace(prev); p != "" && !strings.HasPrefix(p, comateNicknamePrefix) {
+		return p
+	}
+	if fetch != nil {
+		if disp, err := fetch(); err == nil {
+			if d := strings.TrimSpace(disp); d != "" {
+				return d
+			}
+		}
+	}
+	return comateNickname(uid)
+}
+
+// SweepComateEmptyAccounts 启动后扫一遍 comate 账号的模型目录，
+// 把「一个模型都没有」的账号停用（R135）；顺带把 R136 之前入库的
+// 占位昵称（「WPS 账号 xxxxxx」）换成上游真实身份。
+//
+// 为什么需要巡检：SubmitComateSID 只挡得住**新增**的空目录账号，而线上已有一批
+// 在 R135 之前加进来的（正是「登进去看不到模型」那批用户）。这类账号留在池里会
+// 让整条渠道瘫痪 —— 它按 uid 顺序被选走、返回 mock 帧「未配置可用模型」，而该帧
+// 是 HTTP 200 + 正常 SSE 头，handler 无法在同一请求内换号，于是所有人看到失败。
+//
+// 判据必须严格：只有 /models 明确 `code==0` 且 `items` 为空才算空目录。
+// 网络错误、非 200、业务码非 0 一律跳过 —— 上游抖动不该把好账号停掉。
+func (a *App) SweepComateEmptyAccounts() {
+	auths, err := auth.LoadComateDir(a.cfg.AuthDir)
+	if err != nil {
+		log.Printf("comate 目录巡检跳过：读取账号失败 %v", err)
+		return
+	}
+	renamed := false
+	for _, au := range auths {
+		rt, _ := a.findRuntimeAuth(au.UID)
+		if rt == nil || rt.Pool == nil {
+			log.Printf("comate 目录巡检：未找到运行时，跳过 uid=%s", au.UID)
+			continue
+		}
+		// 昵称补全（R136）：占位昵称换成「昵称（企业名）」。失败静默保持原样 ——
+		// 这只是展示层装饰，不该在启动日志里制造噪声。
+		if strings.HasPrefix(au.Nickname, comateNicknamePrefix) {
+			if nick, company, perr := comate.FetchProfile(au.AccessTokenValue()); perr == nil {
+				if disp := comate.DisplayName(nick, company); disp != "" {
+					au.Nickname = disp
+					if serr := au.SaveAtomic(); serr == nil {
+						renamed = true
+						log.Printf("comate 昵称已补全 uid=%s", au.UID)
+					}
+				}
+			}
+		}
+		// 已停用的账号不重复探测（用户手工停用的，尊重现状）。
+		if st, ok := rt.Pool.Status(au.UID); ok && st.Disabled {
+			continue
+		}
+		_, models, verr := comate.ValidateSIDWithModels(au.AccessTokenValue())
+		if verr != nil {
+			log.Printf("comate 目录巡检跳过 uid=%s：%v", au.UID, verr)
+			continue
+		}
+		if models > 0 {
+			continue
+		}
+		rt.Pool.Disable(au.UID, "该账号没有可用模型（未开通 Comate），已自动停用")
+		log.Printf("comate 目录巡检：账号无可用模型，已自动停用（R135）uid=%s", au.UID)
+	}
+	if renamed {
+		// 昵称已落盘，重载一次让面板生效（否则要等下一次账号变更才刷新）。
+		a.reloadAccounts()
+	}
+}
+
+// completeLingxiLogin CDP 自动登录（login_lingxi）成功后的收尾：入库。
+//
+// 与其它 CDP 渠道的 complete*Login 同构（wrapPoll 的 done 闭包上抛错误由 pollLogin 展示）；
+// 落盘走 persistLingxiAccount，与粘贴路径 SubmitLingxiSID 完全一致。
+func (a *App) completeLingxiLogin(r loginlingxi.Result) error {
+	warn, err := a.persistLingxiAccount(r.SID, r.UID)
+	if err != nil {
+		// persist 内部（SaveAtomic 失败）已带「保存 Lingxi 凭据失败」前缀，这里不再重复包装。
+		return err
+	}
+	// 日志零 token（不变量 2）：只打 uid，绝不打完整 sid
+	log.Printf("lingxi 账号已添加（自动登录）uid=%s 同账号告警=%v", r.UID, warn != "")
+	return nil
+}
+
+// SubmitLingxiSID 提交用户粘贴的 wps_sid Cookie（灵犀渠道）：验证 → 落盘 → 重载账号池。
+//
+// 与 comate 的差异：验证走 GET plans 端点（零智点消耗），且能在验证阶段就发现
+// 「灵犀侧未开通」（result=UserUnauthorized）——同一个 wps_sid 在 comate 与灵犀
+// 是两道独立门禁，提前拦在这里可避免入库一个必然空目录的账号。
+//
+// 同账号检测：wps_sid 与已入库 lingxi 账号逐字比对（智点按 WPS 账号计）。
+func (a *App) SubmitLingxiSID(sid string) (string, string, error) {
+	s := strings.TrimSpace(sid)
+	if s == "" {
+		return "", "", errors.New("wps_sid 不能为空")
+	}
+	uid, err := lingxi.ValidateSID(s)
+	if err != nil {
+		return "", "", err
+	}
+	warn, err := a.persistLingxiAccount(s, uid)
+	if err != nil {
+		return "", "", err
+	}
+	// 日志零 token（不变量 2）：只打 uid，绝不打完整 sid
+	log.Printf("lingxi 账号已添加（粘贴 wps_sid）uid=%s 同账号告警=%v", uid, warn != "")
+	return uid, warn, nil
+}
+
+// persistLingxiAccount lingxi 账号入库的唯一路径：同账号检测 → 落盘 → 重载账号池。
+// 与 persistComateAccount 同构；返回同账号告警文案（空串=无告警）与入库错误。
+func (a *App) persistLingxiAccount(sid string, uid string) (string, error) {
+	// 同账号检测：与已入库 lingxi 账号的 sid 逐字比对。
+	warn := ""
+	if existing, lerr := auth.LoadLingxiDir(a.cfg.AuthDir); lerr == nil {
+		for _, e := range existing {
+			if e.AccessTokenValue() == sid {
+				warn = fmt.Sprintf("这个 wps_sid 与已添加的账号 %s 相同（智点按 WPS 账号计），"+
+					"重复添加不会增加可用智点。请换一个 WPS 账号的 wps_sid。", e.UID)
+				break
+			}
+		}
+	}
+
+	_ = os.MkdirAll(a.cfg.AuthDir, 0o755)
+	la := &auth.Auth{
+		Kind:        "lingxi",
+		UID:         uid,
+		Nickname:    "WPS 账号 " + uid[len(uid)-6:],
+		AccessToken: sid,
+		// Cookie 无过期概念：ExpiresAt 必须远期，0 会让 NeedsRefresh 恒真（不变量 21 同款陷阱）
+		ExpiresAt: lingxi.FarFutureExpiry(),
+		FilePath:  filepath.Join(a.cfg.AuthDir, "lingxi-"+uid+".json"),
+	}
+	if err := la.SaveAtomic(); err != nil {
+		return "", fmt.Errorf("保存 Lingxi 凭据失败：%w", err)
+	}
+	a.reloadAccounts()
+	a.afterAccountAdded(provider.Lingxi)
+	return warn, nil
 }
 
 // StartComateQRLogin 发起 WPS Comate「扫码登录」：服务端向 qr.wps.cn 申请二维码，
@@ -2227,6 +2449,15 @@ func (a *App) reloadAccounts() {
 		auths, err := auth.LoadComateDir(a.cfg.AuthDir)
 		if err != nil {
 			log.Printf("reload comate accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
+	// Lingxi：一个 WPS 账号一份 wps_sid（灵犀侧开通），凭据由面板「粘贴 wps_sid」写入。
+	if rt := a.runtime(provider.Lingxi); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadLingxiDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload lingxi accounts: %v", err)
 		} else {
 			rt.Pool.SyncToDir(auths)
 		}
@@ -3651,7 +3882,7 @@ func (a *App) accountViews() []AccountView {
 			RefreshTokenMissingReason: missingRTWhy,
 		})
 	}
-	// 面板固定渠道序展示：OpenCodeZen → WorkBuddyCN → WorkBuddyAI → QoderCN → QoderCOM → TraeWork → 千问办公
+	// 面板统一渠道序展示（R142）：按显示名字节序，自定义渠道钉最末。
 	sortChannelsByOrder(out, func(v AccountView) provider.Kind { return provider.Kind(v.Group) })
 	return out
 }
@@ -4039,6 +4270,21 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		uid, warn, err := a.SubmitComateSID(req.SID)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warning": warn})
+	})
+	mux.HandleFunc("POST /api/login/lingxi_sid", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SID string `json:"sid"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		uid, warn, err := a.SubmitLingxiSID(req.SID)
 		if err != nil {
 			apiError(w, http.StatusBadRequest, err.Error())
 			return
@@ -4577,8 +4823,8 @@ type feesModelRow struct {
 }
 
 // feeChannelOrderWithDynamic 返回费率表渠道顺序：静态 feeChannelOrder + 未登记的动态渠道
-// （自定义渠道，R66）追加到末尾（按名排序）。仅当 modelsByKind 里确有该渠道的模型时
-// 才追加，避免空渠道占位。
+// （自定义渠道，R66）追加到末尾（硬编码钉最末，组内按渠道标识排序）。仅当 modelsByKind
+// 里确有该渠道的模型时才追加，避免空渠道占位。
 func feeChannelOrderWithDynamic(modelsByKind map[provider.Kind][]provider.ModelInfo) []provider.Kind {
 	seen := make(map[provider.Kind]bool, len(feeChannelOrder))
 	for _, k := range feeChannelOrder {
@@ -4703,7 +4949,7 @@ func (a *App) FeesInfo() map[string]any {
 		go a.safeGo(func() { a.RefreshPricing() })
 	}
 
-	// 展示顺序固定（见 feeChannelOrder；旧 Qoder 跳过），**末尾追加动态自定义渠道**（R66）。
+	// 展示顺序见 feeChannelOrder（R142：按渠道显示名字节序，旧 Qoder 跳过），**末尾追加动态自定义渠道**（R66）。
 	// 必须追加：feeChannelOrder 是静态表，自定义渠道不在其中，若不追加则
 	// 面板费率表永远不出现该渠道 tab（buildFeesChannels 只遍历传入的 order）——
 	// 这与 /v1/models、用量流水、运行统计的可见性不一致。按渠道名排序保证稳定顺序。
