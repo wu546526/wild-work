@@ -24,4 +24,5 @@
 ## 已知限制与跟进
 - R142 展示序改由 provider 单一真源驱动，面板按钮不再列配对（上游已文档化的已知限制）
 - 灵犀/Comate 新端点依赖上游协议，上游改版即失效（上游已注明）
-- 提交过程踩坑：pre-commit 的 open-code-review 钩子（ocr review）挂死 22 分钟（0% CPU 无网络），按其 `|| true` 非阻塞设计杀掉子进程后提交自然完成，未绕过护栏；**跟进修法：钩子 ocr 行套 perl alarm 超时（参照 post-commit 的 120s 模式）**
+- 提交过程踩坑：pre-commit 的 open-code-review 钩子（ocr review）挂死 22 分钟（0% CPU 无网络），按其 `|| true` 非阻塞设计杀掉子进程后提交自然完成，未绕过护栏
+- 跟进落实（2026-11-02 00:07）：钩子 ocr 行已套 `perl -e 'alarm 120; exec @ARGV'`（模式同 post-commit），bash -n 语法通过 + alarm 机制实证（sleep 30 + alarm 2 → 2s/142）；原钩子备份 .git/hooks/pre-commit.bak-20261101-ocrhang（钩子未入库，注意 ocr-review.sh 重装会覆盖）
