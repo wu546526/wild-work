@@ -267,6 +267,39 @@ check(
   `实际 ${(cards.match(/冷却至/g) || []).length} 个`
 );
 
+// ---- 场景 1.9：无签到渠道不得渲染成红色「签到失败」（issue #210）----
+// 现场：qwenwork / kilo / oczen 卡片长期红「签到失败」，但积分照常到账。
+// 根因是 checkinTag 的三元判断顺序反了——旧写法先看 `a.last_checkin_at`，只要
+// 巡检写过一次时间戳就走红/绿分支，`noCheckin` 的灰分支**永不可达**。
+// 变异点：把三元改回「先判 last_checkin_at」→ 本节前两条立刻变红。
+{
+  const cardOf = (name) =>
+    document.getElementById("acctList").innerHTML
+      .split('<div class="acct-card').find((seg) => seg.includes(name)) || "";
+  // 复现现场：无签到渠道被写过一次失败时间戳（巡检 / 用户改过签到时间的旧版本都会造成）。
+  T.__setAccount("cline-abcdef123456", { last_checkin_at: "2026-10-30 09:00", last_checkin_ok: false });
+  T.renderAccounts();
+  const clineCard = cardOf("cline无积分号");
+  check("无签到渠道即使有失败时间戳也不显示「签到失败」",
+    clineCard !== "" && !clineCard.includes("签到失败"), clineCard.slice(0, 300));
+  check("无签到渠道显示灰标「无签到」", /tag neutral"[^>]*>无签到</.test(clineCard), clineCard.slice(0, 300));
+  check("灰标的 title 说明原因（不是空白徽标）",
+    /tag neutral" title="Cline 不支持手动签到"/.test(clineCard));
+  // 反向护栏：真正有签到活动的渠道失败时必须照旧报红（别把红标一起治没了）。
+  T.__setAccount("4298452267967801", { last_checkin_at: "2026-10-30 09:00", last_checkin_ok: false });
+  T.renderAccounts();
+  const trCard = cardOf("健康号");
+  check("有签到活动的渠道失败仍显示「签到失败」红标",
+    /tag bad"[^>]*>签到失败</.test(trCard), trCard.slice(0, 300));
+  // 复位，避免污染后续场景。
+  T.__setAccount("cline-abcdef123456", { last_checkin_at: "", last_checkin_ok: false });
+  T.__setAccount("4298452267967801", { last_checkin_at: "2026-10-02 09:00", last_checkin_ok: true });
+  T.renderAccounts();
+  // 源码级锁：顺序必须写成「先判 noCheckin」，否则下一次重构很容易又调回来。
+  check("checkinTag 先判 noCheckin 再判时间戳（issue #210 顺序锁）",
+    /const checkinTag = noCheckin\n/.test(raw));
+}
+
 // ---- 场景 1.8：停用原因徽标（R135）----
 // 为什么需要：账号被「自动停用」时（R135 的典型场景——这个 WPS 账号在 Comate 侧
 // 一个模型都没有），卡片原先只有灰底 + ▶，用户既不知道为什么被停，也不知道点 ▶ 有没有用。
@@ -483,6 +516,47 @@ check("汇总可用 = 2050+2686 = 4736", sum.includes("4,736"), sum.slice(0, 160
 check("汇总临期 = 100", sum.includes("临期100"));
 check("汇总含合计", sum.includes("合计"));
 
+// ---- 场景 2.1：临期口径可配（R112b）----
+// 背景：R112 把临期展示固定成 1 个自然日并删掉设置项，导致「明早 05:47 到期」
+// （剩 20.8h，按自然日归「明日」）一天里大部分时间在汇总条上不显示临期。
+// 这里锁住三个不变量：
+//   ① 口径只认 1/2/7，非法值回退默认 1；
+//   ② 前端窗口天数与后端 provider.ExpireWithinDays 逐位同口径（今天算第 1 天），
+//      **不得**再用旧的 `todayUtc + expDays*24h`（那会把 1 天当成 2 天）；
+//   ③ 设置里的下拉框、state 字段与端点三处名字必须一致。
+// ① 非法值回退
+const reExpDefault = /const EXPIRING_DEF = 1;/;
+check("临期默认口径 = 1 天", reExpDefault.test(raw));
+check("前端只接受 1/2/7（其它一律回退默认）",
+  /EXPIRING_DAYS = \(n === 1 \|\| n === 2 \|\| n === 7\) \? n : EXPIRING_DEF/
+    .test(raw.replace(/\s+/g, " ").replace(/\(n === 1\)/g, "(n === 1)"))
+  || /n === 1 \|\| n === 2 \|\| n === 7/.test(raw));
+// ② 自然日口径（今天算第 1 天）：旧写法 `todayUtc + expDays * 24 * 3600 * 1000` 必须消失
+check("临期判据为「今天算第 1 天」（todayUtc + (expDays-1) 天，R112b）",
+  /todayUtc \+ \(expDays - 1\) \* 24 \* 3600 \* 1000/.test(raw));
+check("临期判据不得保留旧口径（todayUtc + expDays*24h）",
+  !/todayUtc \+ expDays \* 24 \* 3600 \* 1000/.test(raw));
+// ③ 三处名字一致：index.html 的 selExpiring、state.expiring_days、端点 /api/config/expiring_days
+const idxHtml2 = readFileSync(new URL("../cmd/wild-work/web/index.html", import.meta.url), "utf8");
+check("设置里有临期口径下拉框（三选项 1/2/7）",
+  /id="selExpiring"/.test(idxHtml2) &&
+  /<option value="1">1 日/.test(idxHtml2) &&
+  /<option value="2">2 日/.test(idxHtml2) &&
+  /<option value="7">7 日/.test(idxHtml2));
+check("下拉框只有 1/2/7 三个选项（不得回退到旧的 3 天）",
+  (idxHtml2.match(/<option value="[0-9]+">[0-9]+ 日/g) || []).length === 3 &&
+  !/<option value="3">3 日/.test(idxHtml2));
+check("前端读 state.expiring_days 并回显到下拉框",
+  /setExpiringDays\(state\.expiring_days\)/.test(raw) && /\("selExpiring"\)\.value = String\(EXPIRING_DAYS\)/.test(raw));
+check("保存时调 /api/config/expiring_days", /\/api\/config\/expiring_days/.test(raw));
+// ④ 文案不得再写死「今日到期」：三处 title 必须走 expiringLabel(天数)
+check("汇总条临期 title 随口径变化（走 expiringLabel）",
+  /expiringLabel\(EXPIRING_DAYS\)/.test(raw));
+check("明细临期章 title 随口径变化（走 expiringLabel）",
+  /expiringLabel\(expDays\)/.test(raw));
+check("不再有写死的「今日到期（次日 00:00 失效算今日）」硬文案",
+  !/今日到期（次日 00:00 失效算今日），选号时优先消耗/.test(raw));
+
 // ---- 场景 2.5：模型查找面板（纯前端过滤，全量渲染 + 列表滚动） ----
 // 假缓存共 17 个模型：qodercn 2 + workbuddy 2 + loomy 12 + cline 1（含 13 个 qwen* 用于滚动断言）
 check("collectAllModels 展平全渠道 17 个模型", T.collectAllModels().length === 17, `实际 ${T.collectAllModels().length}`);
@@ -563,7 +637,7 @@ const FAKE_STATS = {
     group: "lobsterai", accounts: 0, credits: 0, credit_in: 0, credit_out: 0,
     credit_expired: 0, credit_used: 0, tokens: 0, expire_7d: 0, expire_today: 0, expire_tomorrow: 0,
   }],
-  models: [{ model: "traework/DeepSeek-V4", reqs: 3, tokens: 5000, credit: 12.5, avg_ttfb_ms: 800, avg_tok_per_sec: 45.2, perf_samples: 3 }],
+  models: [{ model: "traework/DeepSeek-V4", reqs: 3, tokens: 5000, credit: 12.5, avg_ttfb_ms: 800, tok_per_sec: 45.2, tput_window_sec: 60, perf_samples: 3 }],
   // hours_left 与 days_left 故意不同步（5.7h ⇒ days_left=0）：断言「剩余」列优先用
   // 精确小时数。若接成 days_left，会渲染成「今日到期」而看不出还剩 5.7 小时。
   // 两行：① 能外推（forecast=45，预计作废 55）；② **无法外推**（forecast=-1，
@@ -666,7 +740,12 @@ check("预计作废量 = 额度−外推消耗（55分）", stExpiry.includes("�
 
 const stModels = document.getElementById("stModels").innerHTML;
 check("Trae 系模型积分为估算（≈ 前缀）", stModels.includes("≈12.50"));
-check("模型平均速度含 tok/s 与 TTFB", stModels.includes("45.2 tok/s") && stModels.includes("800ms"));
+check("模型当前速度含 tok/s 与 TTFB（滑动窗口口径）", stModels.includes("45.2 tok/s") && stModels.includes("800ms"));
+// R147：窗口内无投递（tok_per_sec=0）必须显示「—」，绝不允许渲染 "0 tok/s"
+// ——0 会被读成「模型卡死」，而实际含义是「最近窗口内没有流式请求」。
+T.renderModels([{ model: "x/y", reqs: 1, tokens: 10, credit: 0, avg_ttfb_ms: 0, tok_per_sec: 0, tput_window_sec: 60, perf_samples: 1 }]);
+const stModelsEmpty = document.getElementById("stModels").innerHTML;
+check("窗口无样本显示「—」而非 0 tok/s", stModelsEmpty.includes("—") && !stModelsEmpty.includes("0 tok/s"), stModelsEmpty.slice(0, 300));
 
 T.renderAbnormal(FAKE_STATS.abnormal);
 const stAbnormal = document.getElementById("stAbnormal").innerHTML;

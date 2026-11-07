@@ -3325,7 +3325,7 @@ DeepSeek Harness 的 system prompt 正是以这句开头，于是经本代理转
 - 选插冠词的理由：语义扰动最小、改动可见可 review、不依赖不可见字符
   （全角空格会被 NFKC 折叠，抗归一化差）；`built on` 会换实词。
 - 同步更新 `internal/upstream/sanitize_test.go` 的逐字节快照护栏
-  （`sanitizeFeatures` 7→8 项、`sanitizeRewrites` 5→6 对），并新增 3 个回归用例
+  （`sanitizeFeatures` 7→8 项、`sanitizeStringRewrites` 5→6 对），并新增 3 个回归用例
   （改写生效 / 经 `PrepareBody` 落到 system content / 措辞相近的变体不得被误改）。
 
 ---
@@ -3415,7 +3415,7 @@ DeepSeek Harness 的 system prompt 正是以这句开头，于是经本代理转
   `internal/gateway/image_slim_test.go` 6 例、
   `internal/upstream/sanitize_test.go` 新增 3 例（改写生效 / 经 `PrepareBody` 落到
   system content / 措辞相近变体不得被误改）并同步逐字节快照护栏
-  （`sanitizeFeatures` 7→8 项、`sanitizeRewrites` 5→6 对）；
+  （`sanitizeFeatures` 7→8 项、`sanitizeStringRewrites` 5→6 对）；
 - `internal/server/handler_bodylimit_test.go` 改为基于变量断言（不写死 32MiB）。
 
 ## 🙏 致谢
@@ -4005,3 +4005,273 @@ tab（`buildFeesChannels` 只遍历 `feeChannelOrder`，Cline 接入时踩过）
   窄屏 `auto-fit` 重排后列位置本就随机。
 - 排序键是**显示名**而非渠道标识，故改显示名会带着改顺序（这是刻意的：面板上看到的顺序跟着名字走）。
 - 旧 `Qoder` 仍是内建渠道、有显示名，落在字母序的「Q」位置，账号卡片只为存量账号保留它。
+
+
+---
+
+# wild-work v2.11.2
+
+累积版本：合并 8 个外部 PR（含两个 CodeArts 老问题的根因修复）、修好 issue #210 的「无签到渠道被
+显示成签到失败」、把粘性路由与速度口径各推进一层。
+
+对应决议 **R143 – R150**。
+
+## 🆕 CodeArts 三处根因修复（R143 / R144 / R145）
+
+三个都是「看起来像随机故障、其实每次都必然」的老问题，均由外部 PR 提交并合并：
+
+- **R143 工具调用能用 / 不能用取决于模型在不在 builtin 目录**：`maas_type` 头被无条件签成
+  `benefit`，而它其实只在模型**不在**上游 builtin 目录时才该发。硬编码的 `staticBenefit` 名单把
+  「目录里有这个模型」当成了「本账号有通道权益」，于是每个请求都多签一个头，上游回
+  `InferHub.4004.200 benefit not found`（HTTP 200 + 流内 error 帧，不是 400）。
+  现在按官方客户端（26.10.0 解包 `extension.js` 的 `isCurrentModelBenefitType`）的判据走：
+  builtin 命中 ⇒ 恒不发，否则查 `gatewayConfig.models` 取 channel 名。
+  顺带：上游声明「本账号用不了」的模型（`81009.404` / `002002009`）会**持久**从 `/v1/models` 摘除
+  （落独立文件 `data/models-codearts.json`，重登才清空），并挂到目录拉取与 `/v1/models` 两处出口。
+
+- **R144 `deepseek-v4-(flash|pro)` 的工具调用 100% 失效**：这两个模型返回
+  `finish_reason=stop` + 纯文本 `content`，里面是 `<|DSML|tool_calls>` 语法，**没有 `tool_calls` 字段**。
+  全仓库此前只有「注入」的一半（剥 tools、把 schema 写进 system 提示），**零解析函数**。
+  关键实测：跳过注入、只给标准 `tools`，模型照样输出 DSML 文本（reasoning 里明写「使用 DSML 语法」）
+  ⇒ 这是模型的固有输出行为，解析器是唯一出路。新增流式跨帧两态状态机 + 聚合双路径，统一转成
+  标准 `tool_calls`。**实机发现的真 bug**：21 个工具时上游开标签是 `<|DSML|tool_calls|`（末尾 `|`
+  而非 `>`），正则必须容忍两种终止符，否则整块原样透传、工具调用照样失效。
+
+- **R145 每次重启后前 2~3 次对话 200、之后连续 400**：`TM.00001041 并发会话数已达上限(3个)`。
+  上游按 `user-session-id` 计坑位，而**对话流结束不会自动释放**，唯一释放手段是官方
+  `ChatSessionHeartbeat`。两个缺口叠加：`sessionIDs.headers()` 从不发 `user-session-id`
+  （被「官方空值头一律不发」的裁定误伤），且全包零心跳调用。现在 chat 与心跳都带该头（必须
+  **签名后追加**，进 canonical 会 `401 APIG.0301`），并在响应读完（EOF）**或提前 Close** 时发一次
+  idle 心跳归还坑位 —— 挂 Close 是关键：handler 收到 `[DONE]` 就 Close、永远走不到 EOF。
+
+## 🔀 粘性路由让位于「今天到期」的账号（R146）
+
+现象很反直觉：某账号状态完全健康、积分 3500（含 100 分当天 09:50 到期），当天却只承载 3 次请求，
+另一个号承载 31 次。根因是粘性路由打满 50 次才换号，低流量下这 50 次横跨约 9 小时，
+**「最早到期优先」只在选新号时生效，粘性记录一在就被架空**。
+
+现在命中粘性后会追加一道让位判定：池内最优账号「今天到期」而粘性账号「今天不到期」⇒ 清粘性、
+改钉最优账号（后续继续粘在它上面，直到阈值或不健康）。两个都今天到期时**不让位**——否则请求会在
+两者间来回互抢。
+
+## 📊 面板「速度」改为最近 60 秒滑动窗口（R147）
+
+旧口径 `Σ completion_token ÷ Σ 生成耗时`（生成耗时 = 总耗时 − TTFB）有两处独立错误：分母把排队与
+prefill 整段排除（请求越长虚高越严重）、单请求比值是标量时间平均（无法表达「某一秒吐了多少」）。
+
+生产实测差得离谱：raccoon 27 样本旧口径 **101.9** vs 端到端 **28.6 tok/s（夸大 3.56×）**，
+workbuddy 235.8 vs 120.4，traecode 81.6 vs 44.8；最极端单请求面板显示 **309.5 tok/s**、实际 **2.8**。
+裸 socket 分层计时还证明**帧是成批突发到达的**（59 帧里 48 帧挤在 11 次 recv 内）⇒ 任何「单请求平均」
+都表达不了瞬时速度。
+
+现在速度 = 最近 60 秒窗口内投递 token 合计 ÷ 60，按秒分桶；请求日志单行的 `tok/s` 改为**端到端**
+口径（含排队与首字节）。旧口径整条删除（不留任何能回到它的残留）。窗口无样本显示「—」，
+非流式请求不产生速率样本。
+
+## 🐛 无签到渠道不再显示「签到失败」（R150，issue #210）
+
+qwenwork / kilo / oczen 等**没有签到活动**的渠道，卡片长期红「签到失败」，但积分照常到账。
+三个叠加根因：① 前端徽标判据顺序反了（先看时间戳再看 `noCheckin`）⇒ 灰色「无签到」分支**永不可达**；
+② `SetCheckinTimes` 无条件把全局签到时刻广播给**所有**调度器，用户在面板改一次签到时间，
+七个刻意配成「无定时任务」的渠道就获得签到任务、每天空跑必然失败的桩；③ `finishCheckin` 只认
+`ActivitiesOnly`（「仍调用但不记录」的活跃保活语义），与「本渠道根本没有签到任务」不是一回事。
+
+现在：签到时刻只推给声明 `FollowGlobalCheckin` 的 12 个渠道（**Qoder 双区故意不跟随**——它用上游
+固定 10:00 窗口），无签到时刻的渠道既不落盘也不上报观察者，前端 `noCheckin` 优先。
+
+## 🔧 其它修复
+
+- **R148 raccoon 出站身份对齐官方 box-agent**（issue #208）：UA 改为 `AsyncOpenAI/Python 2.8.0` +
+  6 个 `X-Stainless-*` + 5 个 `x-client-*` + 2 个 `X-RACCOON-*`，会话 ID 按「账号+模型」稳定复用
+  （24h 轮换）；429 透传补 `Retry-After: 60`。**说明**：能证明的是「出站形态与官方一致」和
+  「会话不再高频新建」，**不能证明**上游闸门认这套身份——「补头即解限」属推断，未复验。
+- **R149 Anthropic 入站工具结果顺序**：Claude Code 把 `tool_result` 与新指令放在同一条 user 里时，
+  旧实现把文本 prepend 到最前，出站变成 `user → tool → tool`，WorkBuddy 回 `code 11148`
+  「tool calls and tool results do not match」、qoder 系只回 `Error in upstream response`。
+  语义相同、只改消息边界就 400↔200 翻转（5 种组合 A/B 全部验证）。现在文本/图片一律 append 到
+  工具结果之后。
+- **loomy 凭据改远期 `expiresAt`**：该渠道没有 refresh 端点，旧的 0 值让 `NeedsRefresh` 恒真、
+  反复刷新必失败并触发冷却。改为 +50 年哨兵 + 启动自愈。
+- **OfficeAce 登录锁泄漏**：`StartOfficeAceLogin()` 成功路径漏 `muOALogin.Unlock()`，导致
+  status/cancel/start 三个接口永久阻塞。改为 defer 释放。
+
+## 📚 文档
+
+- `AGENTS.md` / `docs/决议项.md` 新增 R143–R150（含证据链、落选方案与已知限制），范围标记同步。
+- PR #209 的决议与 #201 撞号，按 R123 纪律顺延为 **R149**（master 的号永不重排，PR 的条目一律
+  改写成 master 当前最大号 +1）。
+
+## 已知限制
+
+- **R148 的「解限」结论是推断**：见上，未做上游闸门复验。
+- **R145 的坑位过期周期**只测得「约 3 分钟量级」，未逐分钟二分。
+- **R147 的按秒分摊**隐含「帧内 token 数近似均匀」，该假设未经对照实验验证（属推断级判据）；
+  仍在进行中的请求不进窗口，窗口最长滞后该请求时长（约 ≤60s）。
+- **R146 的到期信息**来自 10 分钟一次的额度刷新，快照可能滞后一个刷新周期；两个账号都今天到期时
+  保持粘性，若粘性账号到期更晚仍可能损失另一账号的额度（刻意用「不抖动」换该风险）。
+- **R143 的模型摘除是按账号记的**：同一账号权限恢复只能靠重新登录；若上游换成新的「不可用」错误码，
+  需要补进 `modelUnavailableMarkers`。
+- **R144 的 DSML 解析**依赖与注入模板逐字一致（改模板必须同步改正则）；`string="false"` 的真实
+  响应形态未逐字核对。
+
+# wild-work v2.11.4
+
+本版包含两项独立改动：**R112b**（面板临期口径恢复可配）与 **R151**（脱敏判据重验，合并 PR #214）。
+
+---
+
+## 一、面板「临期」口径恢复为可配（R112b）
+
+对应决议 **R112b**（部分回滚 R112 / R18）。
+
+### 🔧 「积分汇总」的临期口径恢复为可配（R112b）
+
+**现象**：面板「积分汇总」几乎看不到任何渠道的临期额度，但同一页「运行统计」明明显示好几个渠道
+有 24 小时内到期的积分（`expire_tomorrow=385`、`expiring_7d=8057`）。实测 29 个账号里只有
+officeace 一个非零（其「每日签到有礼 100」今晚 23:59:59 失效），其余全 0。
+
+**根因**：v2.9.4 的 R112 在把选号改成「最早到期时刻优先」的同时，顺手把**展示窗口**固定成
+`provider.ExpiringDays = 1` 并按**自然日**分桶（今天算第 1 天）。而 traework / workbuddy 的每日
+签到包形态是「每天 05:47 发、次日 05:47 到期」——上午 9 点看，最近一笔永远落在「明天」这个
+自然日，于是**一天里大部分时间汇总条必然恒空**。运行统计走的是三桶（今日 / 明日 / 7 日内）
+逐条目累加，所以同一批额度在那边可见。
+
+**现在**：设置弹层恢复「临期口径」下拉，三选项与运行统计三桶**同口径**：
+
+| 选项 | 含义 | 对应运行统计列 |
+|------|------|----------------|
+| 1 日（默认） | 今日到期（次日 00:00 失效算今日） | 「今日到期」 |
+| 2 日 | 今日 + 明日 | 「今日到期」+「明日到期」 |
+| 7 日 | 未来 7 个自然日内到期 | 「7 日内到期」 |
+
+> 1 日对齐的是「今日**到期**」而不是「今日作废」——后者是往回看的账本口径（今天已经过期消失的额度，
+> 见运行统计「今日作废」列），方向相反，两者不可相减。
+
+- 配置项 `schedule.expiring_days`（1/2/7）；非法值只在内存回退默认并记 `WARN config: schedule.expiring_days=`，
+  **加载时不写盘**（老配置缺字段就用默认值，不产生配置漂移）。
+- `POST /api/config/expiring_days` 保存后**立即刷一轮积分**，面板当场生效；当前值随 `/api/state` 下发回显。
+- **仍然不参与选号**：R112 的核心不变量一字未改——选号判据只有 `provider.EarliestExpire`（最早到期
+  时刻升序 → 同到期时刻按 uid ASCII 升序 → 无到期信息者垫底按余额降序）。本项只恢复**纯展示口径**。
+- 两处写回 `expiring` 的路径都取运行期配置（`creditSnapshot` 与签到路径）；漏改后者会让面板数字在
+  下一次签到后悄悄跳回旧窗口。
+
+### 📚 文档
+
+- `AGENTS.md` / `docs/决议项.md` 新增 **R112b**，并在 R18 / R112 行标注「展示窗口这一半已被 R112b 恢复、
+  「不参与选号」这半边仍由 R112 决定」。
+- `docs/接口参考.md` 补 `POST /api/config/expiring_days`。
+- `config.example.json` 的 `schedule` 段补 `"expiring_days": 1`。
+
+### 已知限制
+
+- 改口径会触发一轮 `RefreshAll()`（每账号一次余额端点，与常规 10 分钟刷新同源同量级），不是新增探测。
+- **Gemini 不受影响**：它不在 `StartCreditAutoRefresh` 的 kinds 里（其 `UserResource` 恒 0、配额窗口以
+  `InfoOnly` 呈现），集合永远为空 ⇒ 配多少都是 0。
+- 历史 `state-*.json` 里的 `expiring` 值不重算（下一次刷新/签到自然覆盖，不改写历史快照）。
+- 手改 `config.json` 仍需重启；面板改则立即生效。
+
+---
+
+---
+
+对应决议 **R151**（推翻 R134 的六处清洗策略，R115 的「两份表同步」纪律保留）。
+
+## 二、脱敏层收敛：判据重验 + 停用失效规则 + 删整包兜底（R151）
+
+外部 PR #214（作者 wzwjustdoit）用真机探针重新验证了 WorkBuddy 国内版的上游审核判据，
+发现 R134 那一版清洗策略有六处问题，其中两处会伤到用户内容：
+
+- **语义自相矛盾**：DSH 身份句被替换成「You are Claude Code, Anthropic's official CLI tool for Claude」，
+  可后面几行还写着 DeepSeek 模型、DSH Web GUI —— 模型自我认知直接错乱。
+- **篡改用户内容**：`BodyFallback` 对整包做「DeepSeek Harness → Claude Code」替换，
+  连用户贴的日志、`DeepSeek Harness implementation checkout` 这种正常文本一起改。
+- 另有四处：预检表混入本表自己的改写产物 `11-128`（上游从不匹配，白跑净化）、
+  裸 `11128` 实测不拦却静默改写用户回显、两层改写（先插冠词 the 再由正则整句替换）叠加难维护。
+
+**判据重验结论**（真机探针 33 + 6 + 1 发，另 41 发角色维度复测；探针默认 SKIP，
+须 `WB_PROBE_UID` 指定专用小号才跑，遵守 §0.1 不碰主力账号池）：
+
+| 判据 | 结论 |
+|------|------|
+| DSH 身份句（大小写不敏感）、DSH 跨句 @ 路径、Claude Code 身份句、Main branch、字段反馈句、billing 键值 | **仍拦** |
+| Codex 首段 | **收紧为前缀锚定**（旧改写「CLI tool」仍 400） |
+| 裸 `11128`、DSH Web GUI 段、billing 裸键名、`tools[]` 品牌串 | **已失效** |
+| 角色维度 | **扫 system 与 assistant，不扫 user/tool/function** |
+
+**修法**：
+
+- DSH 身份句改写为 `You are an AI agent powered by DSH`（**缩写而非跨品牌替换**，后文 DSH 关键词一致）；
+- Codex 首段 `in → within`；ACP 路径句 `resolve from → are resolved from`；
+- 失效规则**注释停用**而非删除（保留原判据与停用日期，将来复活必须先跑探针）；
+- **`BodyFallback` 连同 `bodyDSHRe` 与两处 `PrepareBody` 接线一并删除**；
+- 结构化清洗**跳过 `user`/`tool`/`function`**，`system`/`assistant` 继续清洗；
+- 没有任何规则真正生效时**不再 `TrimSpace`**（预检可能因裸键名变体命中却无改写，
+  白改首尾空白就是破坏不变量 16）。
+
+**回归**：两套平行表（`internal/sanitize` 与 `internal/upstream/sanitize`）逐字节快照同步
+（`features 13→9` / `rewrites 7→5` / `regexes 6→5`），并新增**直接 parity 守卫**
+（不再只靠「两条臂都过生产表」的间接断言）+ 6 条「停用规则不得复活」护栏；
+新增真机探针两个文件（默认 SKIP）。`go build ./... && go vet ./... && go test ./...` 全绿。
+
+### 📚 文档
+
+- `AGENTS.md` / `docs/决议项.md` 新增 **R151**，索引表与文档标题范围标记同步到 `R1–R151`。
+- R115 / R134 的正文里 `rewrites` 相关命名同步为 `sanitizeStringRewrites`（原表已改名）。
+
+### 已知限制
+
+- 上游判据是**黑盒快照**，会随上游改版漂移；复活任何停用规则前必须用探针重验（`WB_PROBE_UID`）。
+- 实测只用了**单个小号**，未排除账号灰度差异。
+- `tool_calls.arguments` 的行为沿用旧结论，本轮未重验。
+- `BodyFallback` 删除后，`tools[].function.description` 这类非 messages 字段里的品牌串
+  不再被清洗——探针实测该形态上游已放行，若日后再次拦截需重新加回结构化清洗（而不是整包替换）。
+
+---
+
+---
+
+# wild-work v2.11.5
+
+## 一、OCZen 免费档恒 429 的根因：TLS ClientHello 指纹（R152–R155）
+
+`oczen/*` 全部模型对话恒返回 `429 FreeUsageLimitError`，而 `/inference/v1/models` 仍是 200。
+决定性实验（同一份请求体、同一分钟、同一出口）把五类客户端分别打到上游：
+
+| 客户端 | 结果 |
+|--------|------|
+| Go 默认 Transport（HTTP/1.1） | 429 |
+| Node `https.request`（OpenSSL） | 429 |
+| Chrome 同源 `fetch`（HTTP/2） | 429 |
+| uTLS `HelloChrome_133` 预设 | 429 |
+| **uTLS 复刻官方 Bun ClientHello** | **200 + 真实 SSE** |
+
+⇒ 上游判的是 **TLS 指纹**，不是请求体/头/路径/会话 id/HTTP 版本。修法：
+
+- 新增依赖 `github.com/refraction-networking/utls`，内嵌官方 CLI（Bun 1.4.4）的
+  ClientHello 原件（1502 B），每条连接重新解析成 spec 后 `HandshakeContext`；
+- 自加 10s 握手超时（`net/http` 的 `TLSHandshakeTimeout` 管不到自定义 `DialTLSContext`）；
+- 诊断开关 `OCZEN_NO_FINGERPRINT=1` 退回 Go 原生（可复现 429）。
+
+同时把请求体整形层对齐**官方 OpenCode 2.2.5 本机抓包**：官方 12 工具（无 `patch`）、
+官方 system prompt 与 `<env>` 块的原位、UA `opencode/latest/2.2.5/cli`、恢复 `Accept: */*`、
+`x-opencode-project` 按工作区稳定派生；客户端自带工具一律改名 `clint_*` 并在响应侧还原。
+
+### 已知限制
+
+- 内嵌的 ClientHello 与官方 prompt/工具集都是**快照**，上游换客户端或换白名单后必须重新抓取。
+- 未实证上游是「按 JA3 白名单」还是「按 Bot score 里的其它信号」——只实证了结果面（复刻即 200）。
+- 新增依赖（utls / x/crypto / x/sys / klauspost-compress / brotli）会让二进制变大。
+
+## 二、退出路径补上刷新收尾（R112b 补强）
+
+`POST /api/config/expiring_days` 之后是异步 `RefreshAll()`。它会在后台重新创建 `data/` 目录并写
+ledger/stats 文件，而 `App.Close()` 原先不等它收尾 —— Windows 上表现为测试/退出时
+`RemoveAll cleanup: ... directory is not empty`，面板侧则可能留下半截 `state.json`。
+现在 `Close()` 先 `waitRefresh(5s)`，并用 `closed` 标志堵住「goroutine 还没被调度就 Close」的窗口。
+
+## 三、测试健壮性
+
+- R146 粘性让位用例的到期时刻不再写死成 `now.Add(Δ)`，改由桶判据反推（`todayExpiry` /
+  `tomorrowExpiry`），并新增逐分钟扫 1440 个 `now` 的守卫（PR #216）；
+- `TestSetListenRequiresPassword` 改用系统分配的空闲端口，不再写死 17864（与并发/重跑抢端口）；
+- 新增 `internal/app/close_refresh_test.go` 锁住「Close 等在跑的刷新收尾」。
