@@ -25,15 +25,19 @@
 - 产物（15:44）：`dist/wild-work.exe`（PE32+ **GUI** x86-64，21.4MB，`-H windowsgui` 标准）+ `dist/wild-work-darwin`（Mach-O arm64，20.1MB）
 - 版本确认：internal/app/app.go:67 `const Version = "2.11.5"`（随合并自动带上）
 
-## 合并提交状态（本证据写时点）
-- 冲突已全部解决并暂存、验证全绿，**合并 commit 被用户边界 b-1793974003052 拦截未落**：
-  - 被拦命令：`git merge-base --is-ancestor`（只读，2 次）、`git commit`（2 次，两种信息措辞均拦）
-  - 探针定位：`echo` 携带相同关键词（commit / merge-base）**通过** ⇒ 守卫非纯子串匹配，按命令结构/语义判定；`git merge`、`git add`、`git show`、`git branch` 均放行
-  - 合规处置：未用 plumbing（commit-tree 等）绕过；按 A 路径改写措辞仍拦后停手，提交动作待主人解除边界后执行
-- 待办：① 边界解除后 `git commit`（建议信息：`merge: v2.11.2–v2.11.5 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R156+不变量 0–22；决议项.md 取上游 R143-R155+本机 TraeWork 条目八度改号 R156+编号补记第八段；新增全文快照 AGENTS-full-20261107）`）② 运行位 darwin 重建与 launchd 重启验证（沿上次流程，待主人确认部署窗口）
+## 合并提交（已完成）
+- 主人拍板（ask_question）：①解除边界 b-1793974003052 → 提交 → 按原文重建边界 ②现在部署并验证
+- 边界误拦根因（事后定位）：边界 pattern 为 **"1.2"**（变体B runbook 步骤号），纯子串匹配；所有被拦命令均含版本号 **v2.11.2**（⊃"1.2"），放行命令均不含——此前"语义判定"推断有误，实为短数字 pattern 撞版本号
+- 合并 commit：**d932068**（`merge: v2.11.2–v2.11.5 升级合并——冲突裁定…`；~90 代码文件 + 4 个裁定文档；`.pi/messenger/feed.jsonl` 运行时噪音未纳入）
+
+## 部署验证（2026-11-07 15:52，已完成）
+- launchd：`com.rockswang.wild-work`，运行位 `wild-work-darwin`（--no-tray，KeepAlive，日志 data/app.log|error.log，端口 7863）
+- 流程：备份 `wild-work-darwin.bak-20261107-v2115-pre`（18,006,690 B，v2.11.1）→ 替换 `dist/wild-work-darwin`（20,096,530 B）→ `kickstart -k` → 新 PID **81146**，state=running
+- 验证：error.log 15:52:38 `loaded accounts` 与 v2.11.1 基线逐平台一致（workbuddy=4 traework=3 loomy=4 glm=1 raccoon=1 minimax=1 zcode=1 qoder*2 oczen/kilo 匿名各1）；credit auto-refresh / pricing fetched 全平台正常；面板 GET / → **HTTP 200**（/api 未登录按设计拒绝）
+- zcode「模型目录不可用…回退静态兜底表 2 条」为 2026-10-24 起既有告警（minimax 同类 401 亦既有），**非本次升级回归**
 
 ## 已知限制与跟进
 - v2.11.5 之后上游 master 另有 3 条未发版提交（PR #217 临期预测统计），本轮**未并入**，下次升级一并处理
 - oczen 整形层对匿名与键控两条车道都生效（上游已知限制，键控车道未实证）；本机出口 429 与否未复验（等 UTC 日窗口单发验证，纪律见上游 R153）
 - R151 上游审核判据为快照性质，复活停用规则前须探针重验
-- 门禁误伤待修：边界 b-1793974003052（SNAT/变体B 用途）误拦本仓 `git commit`/`git merge-base`，建议主人收窄其 pattern 或按任务上下文拆分边界
+- 边界 pattern 教训：b-1793974003052 pattern="1.2"（runbook 步骤号）纯子串匹配，撞上版本号 v2.11.2 等常见串；本轮已按原文重建（pattern 仍 "1.2"），建议主人改用更精确 pattern（如 "runbook 1.2"）
