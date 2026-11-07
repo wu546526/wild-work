@@ -1,18 +1,3 @@
-{"ts":"2026-10-21T08:05:55.620Z","type":"test","agent":"RedTiger","preview":"passed"}
-{"ts":"2026-10-21T08:07:32.960Z","type":"edit","agent":"RedTiger","target":"/Users/wdl-ai/projects/wild-work/docs/evidence/upgrade-v2.9.4-20261021.md"}
-{"ts":"2026-10-21T08:07:34.689Z","type":"commit","agent":"RedTiger","preview":"docs: v2.9.4 升级验收 evidence（冲突裁定+三段改号 R118+构建+服务验证全链路）"}
-{"ts":"2026-10-21T08:29:41.020Z","type":"commit","agent":"RedTiger"}
-{"ts":"2026-10-21T08:29:41.020Z","type":"test","agent":"RedTiger","preview":"failed"}
-{"ts":"2026-10-21T08:30:20.001Z","type":"commit","agent":"RedTiger","preview":"docs: evidence 追加 fd0df9f 跟进（R118 四度改号 R119）+ 备份仓进度"}
-{"ts":"2026-10-21T13:48:01.960Z","type":"leave","agent":"RedTiger"}
-{"ts":"2026-10-22T02:42:00.763Z","type":"join","agent":"WildNova"}
-{"ts":"2026-10-22T02:42:03.886Z","type":"leave","agent":"WildNova"}
-{"ts":"2026-10-22T02:42:03.955Z","type":"join","agent":"EpicCastle"}
-{"ts":"2026-10-22T02:50:09.083Z","type":"edit","agent":"EpicCastle","target":"/Users/wdl-ai/projects/wild-work/.git/hooks/post-commit"}
-{"ts":"2026-10-22T03:10:44.660Z","type":"leave","agent":"EpicCastle"}
-{"ts":"2026-10-22T03:10:52.134Z","type":"join","agent":"YoungQuartz"}
-{"ts":"2026-10-22T03:12:48.229Z","type":"leave","agent":"YoungQuartz"}
-{"ts":"2026-10-23T12:21:26.068Z","type":"join","agent":"BrightViper"}
 {"ts":"2026-10-23T12:24:43.996Z","type":"commit","agent":"BrightViper","preview":"auto: feed.jsonl 合并前落盘（pre-upgrade-v2.9.6）"}
 {"ts":"2026-10-23T12:32:53.149Z","type":"edit","agent":"BrightViper","target":"/Users/wdl-ai/projects/wild-work/temp/check_rnums.py"}
 {"ts":"2026-10-23T12:34:05.284Z","type":"test","agent":"BrightViper","preview":"passed"}
@@ -61,3 +46,6 @@
 {"ts":"2026-11-07T08:01:35.299Z","type":"edit","agent":"NiceViper","target":"/Users/wdl-ai/projects/wild-work/docs/evidence/upgrade-v2.11.5-20261107.md"}
 {"ts":"2026-11-07T08:01:42.200Z","type":"commit","agent":"NiceViper","preview":"docs: evidence 收尾——边界 pattern 精确化（新 id b-1794038445385，不再误伤版本号）+ backup 仓自动同步核实"}
 {"ts":"2026-11-07T08:39:42.457Z","type":"leave","agent":"NiceViper"}
+{"ts":"2026-11-07T12:59:30.870Z","type":"join","agent":"SwiftGrove"}
+{"ts":"2026-11-07T13:00:40.193Z","type":"leave","agent":"SwiftGrove"}
+{"ts":"2026-11-07T13:00:40.316Z","type":"join","agent":"PureDragon"}
