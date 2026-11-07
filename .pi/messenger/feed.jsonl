@@ -60,3 +60,4 @@
 {"ts":"2026-11-07T07:54:15.914Z","type":"commit","agent":"NiceViper","preview":"docs: v2.11.5 升级证据收尾——合并 commit d932068 落定 + 部署验证通过（PID 81146，面板 200，账号加载与 v2.11.1 基线一致）"}
 {"ts":"2026-11-07T08:01:35.299Z","type":"edit","agent":"NiceViper","target":"/Users/wdl-ai/projects/wild-work/docs/evidence/upgrade-v2.11.5-20261107.md"}
 {"ts":"2026-11-07T08:01:42.200Z","type":"commit","agent":"NiceViper","preview":"docs: evidence 收尾——边界 pattern 精确化（新 id b-1794038445385，不再误伤版本号）+ backup 仓自动同步核实"}
+{"ts":"2026-11-07T08:39:42.457Z","type":"leave","agent":"NiceViper"}
