@@ -958,6 +958,55 @@ func TestFetchModelsDynamicAndFallback(t *testing.T) {
 	}
 }
 
+// TestFetchModelsDynamicArrayForm 覆盖 2026-10-24 起实测的**数组形态**
+// （2026-11-18 抓包取证 HTTP 200：元素即旧形态条目对象 + 新增 description/priority 字段）。// 断言：数组序即面板序；未知新字段不拖累解析；坏条目只损失单条。
+func TestFetchModelsDynamicArrayForm(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != EpClientConfigs {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		// 结构照抄 2026-11-18 真实抓包（GLM-5.3 无 vision、GLM-5.3-Flash vision+图片模态）。
+		_, _ = io.WriteString(w, `{"code":0,"data":{"builtinModels":[
+			{"modelId":"GLM-5.3","name":"GLM-5.3","contextWindow":1000000,"description":"",
+			 "priority":99,"capabilities":{},
+			 "reasoning":{"levels":{
+				 "low":{"anthropic":{"set":[{"path":["output_config","effort"],"value":"low"}]}}},
+				 "defaultLevel":"max"},
+			 "modalities":{},"maxCompletionTokens":128000},
+			{"modelId":"","description":"坏条目：缺 modelId 应被丢弃"},
+			{"modelId":"GLM-5.3-Flash","name":"GLM-5.3-Flash","contextWindow":1000000,"description":"",
+			 "priority":98,"capabilities":{"vision":true},"modalities":{"input":["text","image"]},
+			 "reasoning":{"levels":{
+				 "low":{"anthropic":{"set":[{"path":["output_config","effort"],"value":"low"}]}},
+				 "high":{"anthropic":{"set":[{"path":["output_config","effort"],"value":"high"}]}},
+				 "max":{"anthropic":{"set":[{"path":["output_config","effort"],"value":"max"}]}}},
+				 "defaultLevel":"max"},
+			 "modalities":{},"maxCompletionTokens":128000}]}}`)
+	}))
+	defer srv.Close()
+
+	c := NewWithBase(srv.URL)
+	models, err := c.FetchModels(testAuth(nil))
+	if err != nil {
+		t.Fatalf("FetchModels: %v", err)
+	}
+	// 坏条目丢一条；存活的按**数组序**排列（不再按对象键序）。
+	if len(models) != 2 || models[0].ID != "GLM-5.3" || models[1].ID != "GLM-5.3-Flash" {
+		t.Fatalf("数组形态动态目录解析不符：%+v", models)
+	}
+	if models[0].SupportsImages {
+		t.Error("capabilities 为空对象时不得声明 vision")
+	}
+	if !models[1].SupportsImages {
+		t.Error("capabilities.vision=true 应声明 vision")
+	}
+	// 档位展示序 low → high → max（effortOrder，协议 §1.6）。
+	if got := strings.Join(models[1].ReasoningEfforts, ","); got != "low,high,max" {
+		t.Errorf("档位序 = %q，期望 low,high,max", got)
+	}
+}
+
 func TestFetchModelPricingEmpty(t *testing.T) {
 	c := NewWithBase("http://127.0.0.1:1")
 	got, err := c.FetchModelPricing(testAuth(nil))
