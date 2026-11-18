@@ -5,8 +5,11 @@
 //
 // ⚠ 两个必须照抄的实现细节（协议 §1.6）：
 //
-//  1. `builtinModels` 是**对象**（键为序号字串，如 `{"0":{…},"1":{…}}`），必须按值遍历；
-//     用「数组」假设会得到「0 个模型」的**假阴性**；
+//  1. `builtinModels` 的条目集合：**2026-10-24 起实测为数组**（`[{modelId:…},…]`；
+//     2026-11-18 抓包取证 HTTP 200，元素结构与旧形态条目完全同源）；更早的协议
+//     文档记载为**对象**（键为序号字串，如 `{"0":{…},"1":{…}}`）。两种形态都
+//     兼容解析（按值遍历条目）：用「数组」单一假设会在旧形态下得到「0 个模型」
+//     的假阴性，反之亦然。
 //  2. query 的 `platform` **必须是 `unknown`**：实测 `win32`/`win64`/`windows`/`electron`/
 //     `desktop`/`linux` 一律 `400 {"code":3001}`（协议 §1.2.2）。
 //
@@ -109,8 +112,9 @@ const configsPlatform = "unknown"
 
 // parseBuiltinModels 从客户端配置响应里解析 `data.builtinModels`。
 //
-// 用有序解析（parseOrderedObject）而不是 map：`builtinModels` 的对象键序就是上游的
-// 下发顺序，保持它可以让面板顺序与官方一致（无需 model_order 之类的排序声明）。
+// 条目集合支持两种形态（见文件头细节 1）：**数组**（2026-10-24 起实测形态，元素
+// 顺序即上游下发序）与**对象**（旧协议，键序即下发序）。两者都保持与官方一致的
+// 面板顺序（无需 model_order 之类的排序声明）。
 func parseBuiltinModels(raw []byte) ([]catalogEntry, error) {
 	top, err := decodeObject(raw)
 	if err != nil {
@@ -128,16 +132,35 @@ func parseBuiltinModels(raw []byte) ([]catalogEntry, error) {
 	if len(modelsRaw) == 0 {
 		return nil, fmt.Errorf("data.builtinModels 缺失")
 	}
+	// 形态分流：首非空白字节 `[` = 数组（当前实测），其余走对象（旧协议兼容）。
+	trimmed := bytes.TrimSpace(modelsRaw)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var arr []json.RawMessage
+		if err := json.Unmarshal(trimmed, &arr); err != nil {
+			return nil, fmt.Errorf("builtinModels 数组解析失败：%w", err)
+		}
+		return entriesFromValues(arr)
+	}
 	keys, vals, err := parseOrderedObject(modelsRaw)
 	if err != nil {
-		return nil, fmt.Errorf("builtinModels 不是对象：%w", err)
+		return nil, fmt.Errorf("builtinModels 不是对象也不是数组：%w", err)
 	}
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("builtinModels 是空对象")
 	}
-	out := make([]catalogEntry, 0, len(keys))
+	ordered := make([]json.RawMessage, 0, len(keys))
 	for _, k := range keys {
-		if e, ok := normalizeModelEntry(vals[k]); ok {
+		ordered = append(ordered, vals[k])
+	}
+	return entriesFromValues(ordered)
+}
+
+// entriesFromValues 按给定顺序归一条目值；形状不符的条目丢弃，全丢则报 0 条
+// （调用方 FetchModels 会回退静态兑底表，不拖垮渠道）。
+func entriesFromValues(vals []json.RawMessage) ([]catalogEntry, error) {
+	out := make([]catalogEntry, 0, len(vals))
+	for _, v := range vals {
+		if e, ok := normalizeModelEntry(v); ok {
 			out = append(out, e)
 		}
 	}

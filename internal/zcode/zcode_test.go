@@ -914,7 +914,8 @@ func TestFetchModelsDynamicAndFallback(t *testing.T) {
 		if r.Header.Get(HdrAuthorization) == "" || r.Header.Get(HdrDeviceMid) == "" {
 			t.Error("client/configs 需要 Authorization + X-Device-Mid")
 		}
-		// builtinModels 是**对象**（键为序号字串），不是数组。
+		// builtinModels 用**旧协议对象形态**（键为序号字串；2026-10-24 起实测上游已改发
+		// 数组，两种形态都要兼容——新形态单测见 TestFetchModelsDynamicArrayForm）。
 		_, _ = io.WriteString(w, `{"code":0,"data":{"builtinModels":{
 			"0":{"modelId":"GLM-5.3-Flash","contextWindow":1000000,"maxCompletionTokens":128000,
 			     "capabilities":{"vision":true},"modalities":{"input":["text","image"]},
