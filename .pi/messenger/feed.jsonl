@@ -53,3 +53,4 @@
 {"ts":"2026-11-19T03:09:28.617Z","type":"edit","agent":"SageRaven","target":"/Users/wdl-ai/WorkSpace/merge-v2121-conflicts.js"}
 {"ts":"2026-11-19T03:12:03.735Z","type":"edit","agent":"SageRaven","target":"/Users/wdl-ai/WorkSpace/merge-v2121-snapshot.js"}
 {"ts":"2026-11-19T03:12:36.196Z","type":"commit","agent":"SageRaven","preview":"merge: v2.12.0–v2.12.1 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R161+快照引用 20261118；决议项.md 取上游 R157-R160+本机 TraeWork 条目十度改号 R161+编号补记第十段；新增全文快照 AGENTS-full-20261118）"}
+{"ts":"2026-11-19T03:13:40.253Z","type":"test","agent":"SageRaven","preview":"passed"}
