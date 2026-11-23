@@ -1,31 +1,3 @@
-{"ts":"2026-11-07T08:01:35.299Z","type":"edit","agent":"NiceViper","target":"/Users/wdl-ai/projects/wild-work/docs/evidence/upgrade-v2.11.5-20261107.md"}
-{"ts":"2026-11-07T08:01:42.200Z","type":"commit","agent":"NiceViper","preview":"docs: evidence 收尾——边界 pattern 精确化（新 id b-1794038445385，不再误伤版本号）+ backup 仓自动同步核实"}
-{"ts":"2026-11-07T08:39:42.457Z","type":"leave","agent":"NiceViper"}
-{"ts":"2026-11-07T12:59:30.870Z","type":"join","agent":"SwiftGrove"}
-{"ts":"2026-11-07T13:00:40.193Z","type":"leave","agent":"SwiftGrove"}
-{"ts":"2026-11-07T13:00:40.316Z","type":"join","agent":"PureDragon"}
-{"ts":"2026-11-07T13:04:04.227Z","type":"edit","agent":"PureDragon","target":"/Users/wdl-ai/WorkSpace/zcode-balance-probe.js"}
-{"ts":"2026-11-07T13:17:26.458Z","type":"leave","agent":"PureDragon"}
-{"ts":"2026-11-15T00:36:45.108Z","type":"edit","agent":"SwiftUnion","target":"/Users/wdl-ai/WorkSpace/merge-resolutions.mjs"}
-{"ts":"2026-11-15T00:37:07.359Z","type":"edit","agent":"SwiftUnion","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
-{"ts":"2026-11-15T00:37:31.328Z","type":"commit","agent":"SwiftUnion"}
-{"ts":"2026-11-15T00:37:37.884Z","type":"test","agent":"SwiftUnion","preview":"failed"}
-{"ts":"2026-11-15T00:38:37.028Z","type":"test","agent":"SwiftUnion","preview":"passed"}
-{"ts":"2026-11-15T00:49:52.875Z","type":"leave","agent":"SwiftUnion"}
-{"ts":"2026-11-18T07:37:17.427Z","type":"join","agent":"BrightGrove"}
-{"ts":"2026-11-18T07:37:23.906Z","type":"leave","agent":"BrightGrove"}
-{"ts":"2026-11-18T07:37:23.925Z","type":"join","agent":"IronArrow"}
-{"ts":"2026-11-18T07:54:59.096Z","type":"edit","agent":"IronArrow","target":"/Users/wdl-ai/.pi/agent/models.json"}
-{"ts":"2026-11-18T07:56:47.483Z","type":"edit","agent":"IronArrow","target":"/Users/wdl-ai/.pi/agent/models.json"}
-{"ts":"2026-11-18T07:59:38.314Z","type":"edit","agent":"IronArrow","target":"/Users/wdl-ai/.pi/agent/models.json"}
-{"ts":"2026-11-18T08:00:03.278Z","type":"join","agent":"MintRaven"}
-{"ts":"2026-11-18T08:05:56.072Z","type":"leave","agent":"MintRaven"}
-{"ts":"2026-11-18T08:05:58.764Z","type":"join","agent":"GoldBear"}
-{"ts":"2026-11-18T08:13:28.919Z","type":"edit","agent":"GoldBear","target":"/Users/wdl-ai/projects/wild-work/internal/zcode/probe_dump_test.go"}
-{"ts":"2026-11-18T08:13:35.565Z","type":"test","agent":"GoldBear","preview":"passed"}
-{"ts":"2026-11-18T08:15:29.170Z","type":"edit","agent":"GoldBear","target":"/Users/wdl-ai/projects/wild-work/internal/zcode/models.go"}
-{"ts":"2026-11-18T08:15:57.946Z","type":"edit","agent":"GoldBear","target":"/Users/wdl-ai/projects/wild-work/internal/zcode/zcode_test.go"}
-{"ts":"2026-11-18T08:16:39.459Z","type":"edit","agent":"GoldBear","target":"/Users/wdl-ai/projects/wild-work/internal/zcode/zcode_test.go"}
 {"ts":"2026-11-18T08:16:59.766Z","type":"edit","agent":"GoldBear","target":"/Users/wdl-ai/projects/wild-work/internal/zcode/zcode_test.go"}
 {"ts":"2026-11-18T08:17:23.957Z","type":"edit","agent":"GoldBear","target":"/Users/wdl-ai/projects/wild-work/internal/zcode/zcode_test.go"}
 {"ts":"2026-11-18T08:18:32.920Z","type":"test","agent":"GoldBear","preview":"passed"}
@@ -76,3 +48,5 @@
 {"ts":"2026-11-23T13:53:34.870Z","type":"commit","agent":"JadeStorm","preview":"fix(chatgpt): resolveProxy 尊重 NO_PROXY——显式解析代理丢失排除语义，代理环境下本地请求被劫持 根因：resolveProxy 因 tls-client 只接受单代理 URL 字符串而显式读环境变量（无法用 http.ProxyFromEnvironment），但漏了 NO_PROXY 排除语义——HTTP_PROXY 有值时，127.0.0.1/localhost 等本应直连的目标全被劫持到代理。上游 CI 无代理环境未暴露；本机开发环境（NO_PROXY=127.0.0.1）下 internal/app 的 httptest mock 全部 EOF。 修法：golang.org/x/net/http/httpproxy.Config.ProxyFunc 复刻标准匹配语义（精确/后缀通配/CIDR），选中的代理值填双字段保持\\"}
 {"ts":"2026-11-23T13:53:59.177Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/WorkSpace/wildwork-no-proxy-pr/pr-body.md"}
 {"ts":"2026-11-23T13:56:40.499Z","type":"leave","agent":"JadeStorm"}
+{"ts":"2026-11-23T14:18:37.455Z","type":"join","agent":"SageUnion"}
+{"ts":"2026-11-23T14:19:26.151Z","type":"leave","agent":"SageUnion"}
