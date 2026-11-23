@@ -1,12 +1,3 @@
-{"ts":"2026-11-07T07:28:46.624Z","type":"test","agent":"NiceViper","preview":"passed"}
-{"ts":"2026-11-07T07:37:13.905Z","type":"edit","agent":"NiceViper","target":"/Users/wdl-ai/WorkSpace/resolve-r156.mjs"}
-{"ts":"2026-11-07T07:37:58.788Z","type":"edit","agent":"NiceViper","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
-{"ts":"2026-11-07T07:38:15.299Z","type":"edit","agent":"NiceViper","target":"/Users/wdl-ai/projects/wild-work/.gitignore"}
-{"ts":"2026-11-07T07:40:23.905Z","type":"test","agent":"NiceViper","preview":"passed"}
-{"ts":"2026-11-07T07:45:15.645Z","type":"edit","agent":"NiceViper","target":"/Users/wdl-ai/projects/wild-work/docs/evidence/upgrade-v2.11.5-20261107.md"}
-{"ts":"2026-11-07T07:52:04.484Z","type":"commit","agent":"NiceViper","preview":"merge: v2.11.2–v2.11.5 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R156+不变量 0–22；决议项.md 取上游 R143-R155+本机 TraeWork 条目八度改号 R156+编号补记第八段；新增全文快照 AGENTS-full-20261107）"}
-{"ts":"2026-11-07T07:54:15.208Z","type":"edit","agent":"NiceViper","target":"/Users/wdl-ai/projects/wild-work/docs/evidence/upgrade-v2.11.5-20261107.md"}
-{"ts":"2026-11-07T07:54:15.914Z","type":"commit","agent":"NiceViper","preview":"docs: v2.11.5 升级证据收尾——合并 commit d932068 落定 + 部署验证通过（PID 81146，面板 200，账号加载与 v2.11.1 基线一致）"}
 {"ts":"2026-11-07T08:01:35.299Z","type":"edit","agent":"NiceViper","target":"/Users/wdl-ai/projects/wild-work/docs/evidence/upgrade-v2.11.5-20261107.md"}
 {"ts":"2026-11-07T08:01:42.200Z","type":"commit","agent":"NiceViper","preview":"docs: evidence 收尾——边界 pattern 精确化（新 id b-1794038445385，不再误伤版本号）+ backup 仓自动同步核实"}
 {"ts":"2026-11-07T08:39:42.457Z","type":"leave","agent":"NiceViper"}
@@ -55,3 +46,29 @@
 {"ts":"2026-11-19T03:12:36.196Z","type":"commit","agent":"SageRaven","preview":"merge: v2.12.0–v2.12.1 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R161+快照引用 20261118；决议项.md 取上游 R157-R160+本机 TraeWork 条目十度改号 R161+编号补记第十段；新增全文快照 AGENTS-full-20261118）"}
 {"ts":"2026-11-19T03:13:40.253Z","type":"test","agent":"SageRaven","preview":"passed"}
 {"ts":"2026-11-19T04:23:58.471Z","type":"leave","agent":"SageRaven"}
+{"ts":"2026-11-23T13:07:41.710Z","type":"join","agent":"MintHawk"}
+{"ts":"2026-11-23T13:07:48.033Z","type":"leave","agent":"MintHawk"}
+{"ts":"2026-11-23T13:07:48.059Z","type":"join","agent":"JadeStorm"}
+{"ts":"2026-11-23T13:18:59.713Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/WorkSpace/merge-v2130-conflicts.js"}
+{"ts":"2026-11-23T13:20:58.007Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/WorkSpace/merge-v2130-conflicts.js"}
+{"ts":"2026-11-23T13:25:10.650Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:25:29.921Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:26:53.559Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:27:26.920Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:27:34.372Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:30:16.528Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
+{"ts":"2026-11-23T13:30:37.974Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
+{"ts":"2026-11-23T13:32:28.750Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:32:57.532Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:33:25.436Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:36:56.018Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:37:42.791Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/internal/chatgpt/transport.go"}
+{"ts":"2026-11-23T13:37:50.045Z","type":"test","agent":"JadeStorm","preview":"failed"}
+{"ts":"2026-11-23T13:38:34.276Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/internal/chatgpt/transport_test.go"}
+{"ts":"2026-11-23T13:39:28.027Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:39:33.976Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:41:01.054Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/internal/chatgpt/transport.go"}
+{"ts":"2026-11-23T13:41:01.102Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/internal/chatgpt/transport_test.go"}
+{"ts":"2026-11-23T13:41:42.913Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:42:54.107Z","type":"test","agent":"JadeStorm","preview":"passed"}
+{"ts":"2026-11-23T13:43:36.447Z","type":"commit","agent":"JadeStorm","preview":"merge: v2.12.1–v2.13.0 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R171+快照引用 20261123；决议项.md 取上游 R157-R171+本机 TraeWork 条目十度改号 R171+编号补记第十段；新增全文快照 AGENTS-full-20261123；渠道接入备忘.md 上游原样）+ US15 套餐文档一致性补丁 + 本机缺陷修复 chatgpt/transport.go resolveProxy 尊重 NO_PROXY（x/net httpproxy 复刻 ProxyFromEnvironment 匹配语义；上游注释自述 tls-client 单 URL 约束换显式解析丢 NO_PROXY，本机 shell 代理劫持 127.0.0.1 mock 致 app 包测试 EOF；launchd 生产无 NO_PROXY 变量生产行为不变；测试自洽化+3 断言防回归）"}
