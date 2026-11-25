@@ -242,8 +242,12 @@ func TestE2E_US15_DocsSynced(t *testing.T) {
 			if !strings.Contains(res, r) {
 				t.Errorf("docs/决议项.md 缺 %s 行", r)
 			}
+		}
+		// AGENTS.md 已瘦身（v3 索引版，2026-11-24，治理预算 ≤4KiB）：决议索引职责由
+		// 「近期大决议速览」行承担，只要求提及 R 号（不再要求表格行）；全文对照以 docs/决议项.md 为准。
+		for _, r := range []string{"R158", "R159", "R161"} {
 			if !strings.Contains(agents, r) {
-				t.Errorf("AGENTS.md 决议索引缺 %s 行（索引与全文必须双份）", r)
+				t.Errorf("AGENTS.md 近期大决议速览缺 %s（瘦身版索引=速览行，索引与全文双份对照仍生效）", r)
 			}
 		}
 	})
