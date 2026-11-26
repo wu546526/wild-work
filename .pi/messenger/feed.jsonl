@@ -1,4 +1,3 @@
-{"ts":"2026-11-23T13:27:34.372Z","type":"test","agent":"JadeStorm","preview":"passed"}
 {"ts":"2026-11-23T13:30:16.528Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
 {"ts":"2026-11-23T13:30:37.974Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
 {"ts":"2026-11-23T13:32:28.750Z","type":"test","agent":"JadeStorm","preview":"passed"}
@@ -49,3 +48,5 @@
 {"ts":"2026-11-25T11:15:39.399Z","type":"edit","agent":"KeenUnion","target":"/Users/wdl-ai/WorkSpace/four-pack-v024-20261125.py"}
 {"ts":"2026-11-25T23:51:29.300Z","type":"leave","agent":"KeenUnion"}
 {"ts":"2026-11-25T23:53:04.885Z","type":"join","agent":"MintGrove"}
+{"ts":"2026-11-26T01:30:10.991Z","type":"join","agent":"LoudViper"}
+{"ts":"2026-11-26T01:56:18.779Z","type":"leave","agent":"MintGrove"}
