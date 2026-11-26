@@ -1,28 +1,3 @@
-{"ts":"2026-11-18T09:16:33.694Z","type":"edit","agent":"GoldBear","target":"/Users/wdl-ai/WorkSpace/patch-wildwork-qodercn.py"}
-{"ts":"2026-11-18T09:17:26.495Z","type":"edit","agent":"GoldBear","target":"/Users/wdl-ai/WorkSpace/patch-wildwork-qodercn.py"}
-{"ts":"2026-11-18T09:19:08.779Z","type":"edit","agent":"GoldBear","target":"/Users/wdl-ai/WorkSpace/patch-wildwork-test.py"}
-{"ts":"2026-11-18T09:19:40.125Z","type":"join","agent":"WildCastle"}
-{"ts":"2026-11-18T09:20:26.094Z","type":"leave","agent":"WildCastle"}
-{"ts":"2026-11-18T09:20:27.918Z","type":"join","agent":"CalmStorm"}
-{"ts":"2026-11-18T13:53:13.894Z","type":"leave","agent":"CalmStorm"}
-{"ts":"2026-11-19T02:03:40.791Z","type":"join","agent":"QuickFalcon"}
-{"ts":"2026-11-19T02:03:47.770Z","type":"leave","agent":"QuickFalcon"}
-{"ts":"2026-11-19T02:03:47.789Z","type":"join","agent":"SageRaven"}
-{"ts":"2026-11-19T03:07:56.535Z","type":"edit","agent":"SageRaven","target":"/Users/wdl-ai/WorkSpace/merge-v2121-conflicts.js"}
-{"ts":"2026-11-19T03:09:28.617Z","type":"edit","agent":"SageRaven","target":"/Users/wdl-ai/WorkSpace/merge-v2121-conflicts.js"}
-{"ts":"2026-11-19T03:12:03.735Z","type":"edit","agent":"SageRaven","target":"/Users/wdl-ai/WorkSpace/merge-v2121-snapshot.js"}
-{"ts":"2026-11-19T03:12:36.196Z","type":"commit","agent":"SageRaven","preview":"merge: v2.12.0–v2.12.1 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R161+快照引用 20261118；决议项.md 取上游 R157-R160+本机 TraeWork 条目十度改号 R161+编号补记第十段；新增全文快照 AGENTS-full-20261118）"}
-{"ts":"2026-11-19T03:13:40.253Z","type":"test","agent":"SageRaven","preview":"passed"}
-{"ts":"2026-11-19T04:23:58.471Z","type":"leave","agent":"SageRaven"}
-{"ts":"2026-11-23T13:07:41.710Z","type":"join","agent":"MintHawk"}
-{"ts":"2026-11-23T13:07:48.033Z","type":"leave","agent":"MintHawk"}
-{"ts":"2026-11-23T13:07:48.059Z","type":"join","agent":"JadeStorm"}
-{"ts":"2026-11-23T13:18:59.713Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/WorkSpace/merge-v2130-conflicts.js"}
-{"ts":"2026-11-23T13:20:58.007Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/WorkSpace/merge-v2130-conflicts.js"}
-{"ts":"2026-11-23T13:25:10.650Z","type":"test","agent":"JadeStorm","preview":"passed"}
-{"ts":"2026-11-23T13:25:29.921Z","type":"test","agent":"JadeStorm","preview":"passed"}
-{"ts":"2026-11-23T13:26:53.559Z","type":"test","agent":"JadeStorm","preview":"passed"}
-{"ts":"2026-11-23T13:27:26.920Z","type":"test","agent":"JadeStorm","preview":"passed"}
 {"ts":"2026-11-23T13:27:34.372Z","type":"test","agent":"JadeStorm","preview":"passed"}
 {"ts":"2026-11-23T13:30:16.528Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
 {"ts":"2026-11-23T13:30:37.974Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/AGENTS.md"}
@@ -72,3 +47,5 @@
 {"ts":"2026-11-25T11:13:00.572Z","type":"edit","agent":"KeenUnion","target":"/Users/wdl-ai/WorkSpace/fix-gobin-20261125.py"}
 {"ts":"2026-11-25T11:13:21.090Z","type":"edit","agent":"KeenUnion","target":"/Users/wdl-ai/WorkSpace/fix-gobin-20261125.py"}
 {"ts":"2026-11-25T11:15:39.399Z","type":"edit","agent":"KeenUnion","target":"/Users/wdl-ai/WorkSpace/four-pack-v024-20261125.py"}
+{"ts":"2026-11-25T23:51:29.300Z","type":"leave","agent":"KeenUnion"}
+{"ts":"2026-11-25T23:53:04.885Z","type":"join","agent":"MintGrove"}
