@@ -49,3 +49,13 @@
 {"ts":"2026-11-26T01:56:18.779Z","type":"leave","agent":"MintGrove"}
 {"ts":"2026-11-28T13:20:27.532Z","type":"leave","agent":"LoudViper"}
 {"ts":"2026-11-29T01:30:17.874Z","type":"join","agent":"BrightBear"}
+{"ts":"2026-12-01T01:22:01.769Z","type":"edit","agent":"BrightBear","target":"/Users/wdl-ai/WorkSpace/wildwork-upgrade-merge.sh"}
+{"ts":"2026-12-01T01:24:25.032Z","type":"edit","agent":"BrightBear","target":"/Users/wdl-ai/WorkSpace/wildwork-v2140-resolve.py"}
+{"ts":"2026-12-01T01:25:20.819Z","type":"edit","agent":"BrightBear","target":"/Users/wdl-ai/WorkSpace/wildwork-v2140-resolve.py"}
+{"ts":"2026-12-01T01:27:21.098Z","type":"test","agent":"BrightBear","preview":"passed"}
+{"ts":"2026-12-01T01:27:48.308Z","type":"test","agent":"BrightBear","preview":"passed"}
+{"ts":"2026-12-01T01:28:10.492Z","type":"test","agent":"BrightBear","preview":"passed"}
+{"ts":"2026-12-01T01:28:17.897Z","type":"test","agent":"BrightBear","preview":"passed"}
+{"ts":"2026-12-01T01:28:23.580Z","type":"test","agent":"BrightBear","preview":"passed"}
+{"ts":"2026-12-01T01:28:35.655Z","type":"commit","agent":"BrightBear","preview":"merge: v2.13.1–v2.14.0 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R173+快照引用 20261201；决议项.md 取上游 R172〔ZCode 跟进 4.0.0 版本锁：版本头与身份块文本同版/meta_user/缓存断点恰 4，PR #237 外部贡献，与本机 TraeWork R172 撞号〕按 R123 顺延改号 R173+本机 TraeWork 条目标题十三度改号说明+编号补记第十三段〔历史脉络链 R172→R173〕；新增全文快照 AGENTS-full-20261201〔上游 AGENTS.md 548 行+导出说明〕+.gitignore 白名单；RELEASES.md/app.go 版本号上游原样）+ go build/vet/test 59 包全绿 + US15 范围标记三处同步与 zcode 出站形态契约测试定点 PASS + dist/wild-work.exe 重建并核对（2.14.0 进二进制，2.13.1/2.13.0 清零）"}
+{"ts":"2026-12-01T01:30:50.611Z","type":"edit","agent":"BrightBear","target":"/Users/wdl-ai/WorkSpace/wildwork-check-bin.py"}
