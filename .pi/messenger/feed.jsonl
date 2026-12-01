@@ -1,15 +1,3 @@
-{"ts":"2026-11-23T13:32:57.532Z","type":"test","agent":"JadeStorm","preview":"passed"}
-{"ts":"2026-11-23T13:33:25.436Z","type":"test","agent":"JadeStorm","preview":"passed"}
-{"ts":"2026-11-23T13:36:56.018Z","type":"test","agent":"JadeStorm","preview":"passed"}
-{"ts":"2026-11-23T13:37:42.791Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/internal/chatgpt/transport.go"}
-{"ts":"2026-11-23T13:37:50.045Z","type":"test","agent":"JadeStorm","preview":"failed"}
-{"ts":"2026-11-23T13:38:34.276Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/internal/chatgpt/transport_test.go"}
-{"ts":"2026-11-23T13:39:28.027Z","type":"test","agent":"JadeStorm","preview":"passed"}
-{"ts":"2026-11-23T13:39:33.976Z","type":"test","agent":"JadeStorm","preview":"passed"}
-{"ts":"2026-11-23T13:41:01.054Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/internal/chatgpt/transport.go"}
-{"ts":"2026-11-23T13:41:01.102Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/projects/wild-work/internal/chatgpt/transport_test.go"}
-{"ts":"2026-11-23T13:41:42.913Z","type":"test","agent":"JadeStorm","preview":"passed"}
-{"ts":"2026-11-23T13:42:54.107Z","type":"test","agent":"JadeStorm","preview":"passed"}
 {"ts":"2026-11-23T13:43:36.447Z","type":"commit","agent":"JadeStorm","preview":"merge: v2.12.1–v2.13.0 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R171+快照引用 20261123；决议项.md 取上游 R157-R171+本机 TraeWork 条目十度改号 R171+编号补记第十段；新增全文快照 AGENTS-full-20261123；渠道接入备忘.md 上游原样）+ US15 套餐文档一致性补丁 + 本机缺陷修复 chatgpt/transport.go resolveProxy 尊重 NO_PROXY（x/net httpproxy 复刻 ProxyFromEnvironment 匹配语义；上游注释自述 tls-client 单 URL 约束换显式解析丢 NO_PROXY，本机 shell 代理劫持 127.0.0.1 mock 致 app 包测试 EOF；launchd 生产无 NO_PROXY 变量生产行为不变；测试自洽化+3 断言防回归）"}
 {"ts":"2026-11-23T13:53:12.160Z","type":"test","agent":"JadeStorm","preview":"passed"}
 {"ts":"2026-11-23T13:53:34.870Z","type":"commit","agent":"JadeStorm","preview":"fix(chatgpt): resolveProxy 尊重 NO_PROXY——显式解析代理丢失排除语义，代理环境下本地请求被劫持 根因：resolveProxy 因 tls-client 只接受单代理 URL 字符串而显式读环境变量（无法用 http.ProxyFromEnvironment），但漏了 NO_PROXY 排除语义——HTTP_PROXY 有值时，127.0.0.1/localhost 等本应直连的目标全被劫持到代理。上游 CI 无代理环境未暴露；本机开发环境（NO_PROXY=127.0.0.1）下 internal/app 的 httptest mock 全部 EOF。 修法：golang.org/x/net/http/httpproxy.Config.ProxyFunc 复刻标准匹配语义（精确/后缀通配/CIDR），选中的代理值填双字段保持\\"}
@@ -59,3 +47,5 @@
 {"ts":"2026-12-01T01:28:23.580Z","type":"test","agent":"BrightBear","preview":"passed"}
 {"ts":"2026-12-01T01:28:35.655Z","type":"commit","agent":"BrightBear","preview":"merge: v2.13.1–v2.14.0 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R173+快照引用 20261201；决议项.md 取上游 R172〔ZCode 跟进 4.0.0 版本锁：版本头与身份块文本同版/meta_user/缓存断点恰 4，PR #237 外部贡献，与本机 TraeWork R172 撞号〕按 R123 顺延改号 R173+本机 TraeWork 条目标题十三度改号说明+编号补记第十三段〔历史脉络链 R172→R173〕；新增全文快照 AGENTS-full-20261201〔上游 AGENTS.md 548 行+导出说明〕+.gitignore 白名单；RELEASES.md/app.go 版本号上游原样）+ go build/vet/test 59 包全绿 + US15 范围标记三处同步与 zcode 出站形态契约测试定点 PASS + dist/wild-work.exe 重建并核对（2.14.0 进二进制，2.13.1/2.13.0 清零）"}
 {"ts":"2026-12-01T01:30:50.611Z","type":"edit","agent":"BrightBear","target":"/Users/wdl-ai/WorkSpace/wildwork-check-bin.py"}
+{"ts":"2026-12-01T12:19:43.299Z","type":"join","agent":"GoldNova"}
+{"ts":"2026-12-01T12:19:49.673Z","type":"join","agent":"JadeUnion"}
