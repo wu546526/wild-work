@@ -12,8 +12,8 @@
 
 ## 1. 改动前必读（指针 → 全文）
 
-- **全文快照**（决议明细/不变量全 26 条/架构/构建细节）：[docs/AGENTS-full-20261125.md](docs/AGENTS-full-20261125.md)
-- **决议 R1–R172 全文**（R78/R100/R107/R112 空号；**改动相关代码前必读对应条目**）：[docs/决议项.md](docs/决议项.md)
+- **全文快照**（决议明细/不变量全 26 条/架构/构建细节）：[docs/AGENTS-full-20261201.md](docs/AGENTS-full-20261201.md)
+- **决议 R1–R173 全文**（R78/R100/R107/R112 空号；**改动相关代码前必读对应条目**）：[docs/决议项.md](docs/决议项.md)
 - **关键不变量 0–22**：全文 §2。高频五条：0 每次变更重建 `dist/wild-work.exe`；1 PrepareBody 四改写勿动（`$ref` 消毒 R56）；13 兼容层只经 `Gateway.call()` 且读完必须 `res.Close()`；19 401 自愈=refresh+落盘+重试一次；20 凡调 `Upstream.RefreshToken` 必须紧跟 `SaveAtomic`。
 - **新增渠道六步**：全文 §3。最高频踩坑 R34：**漏 `go xxxSch.Run(sctx)` 自动签到静默不跑**。
 - **构建发版**：全文 §4。标准前置：`go build ./... && go vet ./... && go test ./...` 全绿。
@@ -25,10 +25,10 @@
 | 文档 | 内容 |
 |------|------|
 | [README.md](README.md) / [DEVELOPMENT.md](DEVELOPMENT.md) | 用户文档 / 开发者文档 |
-| [docs/决议项.md](docs/决议项.md) | R1–R172 决议全文（证据链、反例、已知限制） |
+| [docs/决议项.md](docs/决议项.md) | R1–R173 决议全文（证据链、反例、已知限制） |
 | [docs/渠道接入备忘.md](docs/渠道接入备忘.md) | 各渠道协议要点、凭据模型、已知限制与踩坑 |
 | [docs/接口参考.md](docs/接口参考.md) | 面板区块规划 + 管理 API 全量清单 |
 | [docs/模型降级链定义.md](docs/模型降级链定义.md) | 模型降级链唯一权威定义（R94） |
-| [docs/AGENTS-full-20261125.md](docs/AGENTS-full-20261125.md) | 本文件全文快照（升级合并时同步） |
+| [docs/AGENTS-full-20261201.md](docs/AGENTS-full-20261201.md) | 本文件全文快照（升级合并时同步） |
 
 > 例外：glm 渠道协议依据**不在本地**——引用一律指向开源仓 [glm2api](https://github.com/ttales430/glm2api)，不要找本地文件。
