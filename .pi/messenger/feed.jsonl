@@ -1,4 +1,3 @@
-{"ts":"2026-11-23T13:53:34.870Z","type":"commit","agent":"JadeStorm","preview":"fix(chatgpt): resolveProxy 尊重 NO_PROXY——显式解析代理丢失排除语义，代理环境下本地请求被劫持 根因：resolveProxy 因 tls-client 只接受单代理 URL 字符串而显式读环境变量（无法用 http.ProxyFromEnvironment），但漏了 NO_PROXY 排除语义——HTTP_PROXY 有值时，127.0.0.1/localhost 等本应直连的目标全被劫持到代理。上游 CI 无代理环境未暴露；本机开发环境（NO_PROXY=127.0.0.1）下 internal/app 的 httptest mock 全部 EOF。 修法：golang.org/x/net/http/httpproxy.Config.ProxyFunc 复刻标准匹配语义（精确/后缀通配/CIDR），选中的代理值填双字段保持\\"}
 {"ts":"2026-11-23T13:53:59.177Z","type":"edit","agent":"JadeStorm","target":"/Users/wdl-ai/WorkSpace/wildwork-no-proxy-pr/pr-body.md"}
 {"ts":"2026-11-23T13:56:40.499Z","type":"leave","agent":"JadeStorm"}
 {"ts":"2026-11-23T14:18:37.455Z","type":"join","agent":"SageUnion"}
@@ -49,3 +48,11 @@
 {"ts":"2026-12-01T12:19:49.673Z","type":"join","agent":"JadeUnion"}
 {"ts":"2026-12-01T13:39:20.947Z","type":"join","agent":"EpicJaguar"}
 {"ts":"2026-12-02T01:30:26.427Z","type":"join","agent":"UltraMoon"}
+{"ts":"2026-12-02T02:51:12.383Z","type":"join","agent":"BrightTiger"}
+{"ts":"2026-12-02T03:13:22.876Z","type":"edit","agent":"BrightTiger","target":"/Users/wdl-ai/WorkSpace/wildwork-v2141-resolve.py"}
+{"ts":"2026-12-02T03:16:42.408Z","type":"edit","agent":"BrightTiger","target":"/Users/wdl-ai/WorkSpace/wildwork-v2141-resolve.py"}
+{"ts":"2026-12-02T03:17:24.963Z","type":"edit","agent":"BrightTiger","target":"/Users/wdl-ai/WorkSpace/wildwork-v2141-resolve.py"}
+{"ts":"2026-12-02T03:18:01.258Z","type":"edit","agent":"BrightTiger","target":"/Users/wdl-ai/WorkSpace/wildwork-v2141-resolve.py"}
+{"ts":"2026-12-02T03:19:17.154Z","type":"test","agent":"BrightTiger","preview":"passed"}
+{"ts":"2026-12-02T03:19:34.351Z","type":"test","agent":"BrightTiger","preview":"passed"}
+{"ts":"2026-12-02T03:20:13.639Z","type":"commit","agent":"BrightTiger","preview":"merge: v2.14.0–v2.14.1 升级合并——冲突裁定（AGENTS.md 保留本机精简版+范围 R1–R173→R1–R174+快照指针 20261201→20261202+master=v2.13.x→v2.14.x；决议项.md 取上游 R173〔悬空 tool_call 修补全渠道唯一真源 RepairToolPairing，PR #238，与本机 R173 撞号〕按 R123 顺延改号 R174+本机 ZCode 条目保持 R173+本机 TraeWork 条目保持 R172 十四度改号+编号补记增补第十四段；新增全文快照 AGENTS-full-20261202+.gitignore 白名单；RELEASES.md/app.go 版本号上游原样）+ 26 例 toolpair 回归全过（upstream 15/server 5/config 4/app 2）+ go build/vet/test 59 包全绿 + ui-static-check 全过"}
